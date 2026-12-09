@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blacklight ReSwitch installer</title>
+  <style>
+    :root { --bg: #0a0b0d; --panel: #14161a; --inset: #0c0d10; --text: #eceef1; --muted: #a2a9b2; --accent: #d8322b;
+      --good: #57c07a; --bad: #ef6a5f; --link: #5aa9f0; --line: rgba(255, 255, 255, .09); }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { background: var(--bg); }
+    body { margin: 0; color: var(--text); font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; background: transparent; min-height: 100vh; }
+    /* the artwork, fixed behind everything: a layer instead of background-attachment: fixed, which phones ignore; darker
+       towards the bottom, where the steps are */
+    body::before { content: ""; position: fixed; inset: 0; z-index: -1;
+      background: linear-gradient(180deg, rgba(8, 9, 11, .45) 0%, rgba(8, 9, 11, .72) 45%, rgba(8, 9, 11, .88) 100%),
+        url(background.jpg) 60% center / cover no-repeat, var(--bg); }
+    main { max-width: 900px; margin: 0 auto; padding: 28px 16px 40px; display: flex; flex-direction: column; gap: 14px; }
+    .languages { display: flex; justify-content: center; gap: 6px; }
+    .languages button { background: none; border: 1px solid var(--line); color: var(--muted); padding: 3px 10px; margin: 0;
+      font-size: .85em; font-weight: 600; border-radius: 999px; }
+    .languages button[aria-pressed="true"] { color: #fff; border-color: var(--accent); }
+    h1 { text-shadow: 0 2px 14px rgba(0, 0, 0, .85); margin: 6px 0 4px; text-align: center; font-size: clamp(1.8rem, 6vw, 2.8rem); font-weight: 900; letter-spacing: .06em;
+      text-transform: uppercase; }
+    h1 span { color: var(--accent); }
+    p.lead { text-shadow: 0 1px 10px rgba(0, 0, 0, .9); margin: 0 auto; max-width: 760px; text-align: center; color: #d3d8de; text-wrap: balance; }
+    section { background: rgba(20, 22, 26, .82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px; }
+    h2 { font-size: 1.1em; font-weight: 800; margin: 0 0 10px; }
+    button, label.button { display: inline-block; background: #3a3e48; color: #fff; border: 1px solid #3a3e48; border-radius: 10px;
+      padding: .5em 1.05em; font: inherit; font-weight: 700; line-height: 1.3; cursor: pointer; margin: 4px 8px 4px 0; }
+    button:not(:disabled):hover, label.button:hover { background: #444955; border-color: #5b6273; }
+    button:focus-visible, label.button:focus-within { outline: none; border-color: #8a91a3; }
+    button:disabled { background: #24272e; border-color: #24272e; color: #737985; cursor: default; }
+    button.primary:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+    button.primary:not(:disabled):hover { background: #e5443d; }
+    input[type=file] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .note { margin: 10px 0 0; padding: 8px 12px; background: var(--inset); border: 1px solid var(--line); border-radius: 10px; }
+    .chosen { color: var(--muted); margin-top: 6px; word-break: break-all; }
+    .chosen.good { color: var(--good); }
+    .detected { margin-top: 10px; background: var(--inset); border: 1px solid var(--line); border-radius: 9px; padding: 10px 16px; }
+    .detected.good { border-color: var(--good); }
+    .detected.bad { border-color: var(--bad); }
+    .detected .title { font-size: 1.15rem; font-weight: 700; }
+    .detected.good .text { color: var(--good); }
+    .detected.bad .text { color: var(--bad); }
+    .fingerprint { font: 12px ui-monospace, monospace; word-break: break-all; user-select: all; }
+    .choices { display: grid; justify-items: start; row-gap: 4px; }
+    .choices p { margin: 6px 0 0; font-weight: 700; }
+    progress { width: 100%; height: 12px; margin-top: 10px; accent-color: var(--accent); }
+    #log { font: 13px/1.45 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; max-height: 120px; overflow: auto; margin: 8px 0 0; }
+    .error { color: var(--bad); }
+    ol { margin: 0; padding-left: 20px; }
+    li + li { margin-top: 4px; }
+    code { background: rgba(0, 0, 0, .45); border: 1px solid var(--line); padding: 1px 5px; border-radius: 4px; color: #fff; font-weight: 700; }
+    a { color: var(--link); font-weight: 700; text-underline-offset: 2px; }
+    .source { text-align: center; font-weight: 800; font-size: 1.1em; margin: 6px 0 0; }
+    .legal { margin: 0; padding: 10px 18px; text-align: center; color: #d3d8de; background: rgba(10, 11, 13, .8); font-size: 12.5px; line-height: 1.5;
+      border: 1px solid var(--line); border-radius: 12px; text-wrap: pretty; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <nav class="languages" id="languages" aria-label="Language"></nav>
+    <h1>Blacklight <span>ReSwitch</span></h1>
+    <p class="lead" data-i18n-html="lead"></p>
+  </header>
+
+  <section>
+    <h2 data-i18n="step1"></h2>
+    <label class="button" for="iso" data-i18n="formatIso"></label>
+    <label class="button" for="folder" data-i18n="formatFolder"></label>
+    <input id="iso" type="file" accept=".iso">
+    <input id="folder" type="file" webkitdirectory>
+    <p class="note" data-i18n-html="ownCopy"></p>
+    <div class="chosen" id="chosen"></div>
+    <div class="detected" id="detected" hidden>
+      <div class="title" id="detectedTitle"></div>
+      <div class="text" id="detectedText"></div>
+      <div class="fingerprint" id="fingerprint" hidden></div>
+    </div>
+  </section>
+
+  <section>
+    <h2 data-i18n="step2"></h2>
+    <p data-i18n-html="lsfgText" style="margin: 0 0 6px"></p>
+    <label class="button" for="dll" data-i18n="lsfgButton"></label>
+    <button id="lsfgRemove" type="button" data-i18n="lsfgRemove" hidden></button>
+    <input id="dll" type="file" accept=".dll">
+    <div class="chosen" id="lsfgState"></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="step3"></h2>
+    <div class="choices">
+      <p data-i18n="step3First"></p>
+      <button id="create" class="primary" disabled data-i18n="create"></button>
+      <p data-i18n-html="step3Update"></p>
+      <button id="update" disabled data-i18n="createUpdate"></button>
+    </div>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <div id="log"></div>
+  </section>
+
+  <section>
+    <h2 data-i18n="step4"></h2>
+    <ol>
+      <li data-i18n-html="step4Extract"></li>
+      <li data-i18n-html="step4Start"></li>
+      <li data-i18n-html="step4Clocks"></li>
+    </ol>
+  </section>
+
+  <footer>
+    <p class="source"><a href="https://github.com/lemasterxar5/blacklight_reswitch" target="_blank" rel="noopener" data-i18n="sourceCode"></a></p>
+    <p class="legal" data-i18n="legal"></p>
+  </footer>
+</main>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

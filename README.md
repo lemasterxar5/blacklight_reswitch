@@ -4,8 +4,8 @@
 recompiled, drawn natively with deko3d, with LSFG frame generation.</p>
 
 > [!IMPORTANT]
-> This repository holds source code only: no game files, no NRO and no code generated from the game's executable.
-> To build it you need your own legal copy of Prototype for the Xbox 360.
+> This repository holds no game files. The ready-made NRO and shader cache are in [Releases](https://github.com/lemasterxar5/blacklight_reswitch/releases);
+> to install or build it you need your own legal copy of Prototype for the Xbox 360.
 
 ## What it is
 
@@ -27,7 +27,8 @@ Blacklight ReSwitch includes **LSFG** (Lossless Scaling Frame Generation) on dek
 - **Turning it on:** from the in-game menu, opened with **L + R + −**. It is switched on there, and you choose between
   the *Performance* and *Quality* modes.
 - **Shaders it needs:** LSFG needs a shader cache made from **your own copy of `Lossless.dll`** (Lossless Scaling),
-  prepared on the PC and copied to `sdmc:/switch/prototype-nx/lsfg/Cache/`. It is not distributed here.
+  in `sdmc:/switch/prototype-nx/lsfg/Cache/`. It is not distributed here: the [installer](#installing-on-the-console)
+  prepares it in your browser from your `Lossless.dll`.
 
 ## Performance at stock clocks
 
@@ -65,9 +66,29 @@ artwork. Put a square 256×256 JPG of your choice there.
 
 ## Installing on the console
 
-- Copy the NRO and `prototype.toml` to `sdmc:/switch/prototype-nx/`.
-- Copy the disc's files to `sdmc:/switch/prototype-nx/game_root/`.
-- Optional: the LSFG cache, as described above.
+The **[Blacklight ReSwitch installer](https://lemasterxar5.github.io/blacklight_reswitch/)** builds the whole package
+for the microSD from your own copy of the game. It runs entirely in your browser: your game is never uploaded.
+
+1. **Choose your game:** open the installer on a computer (Chrome, Edge or Firefox) and pick your Xbox 360 disc image
+   (`.iso`) or the extracted folder that holds `default.xex`. The installer checks the executable's SHA-256 and tells
+   you whether your copy is supported and complete.
+2. **LSFG (optional):** choose `Lossless.dll` from your own copy of Lossless Scaling (in its Steam folder). The
+   installer prepares the LSFG shaders for both the Performance and the Quality mode. Skip it to play without LSFG.
+3. **Create the package:**
+   - **`blacklight_reswitch.zip`**, for a first install: the NRO, the precompiled shader cache (so the first run does
+     not stop to compile shaders), the LSFG shaders and your game files.
+   - **`blacklight_reswitch-update.zip`**, when the game is already on the microSD: only the new NRO, the shader cache
+     and LSFG. Your settings and saves are kept.
+
+   The NRO and the shader cache come from this repository's [latest release](https://github.com/lemasterxar5/blacklight_reswitch/releases/latest).
+   The zip is written to disk as it is made; the full one is about 7.4 GB.
+4. **Copy it to the Switch:** extract the zip to the **root** of the microSD. It creates `switch/prototype-nx/` with
+   `renut.nro`, `deko3d_shaders.bin`, `lsfg/` and `game_root/`.
+5. **Play:** start `renut.nro` from the Homebrew Menu in title takeover mode (launch a game while holding **R**), or
+   make a forwarder for it. `prototype.toml`, with your options, is created at the first start.
+
+**By hand:** download `renut.nro`, `deko3d_shaders.bin` and `deko3d_shaders.bin.idx` from the release into
+`sdmc:/switch/prototype-nx/`, and copy the disc's files (without `$SystemUpdate`) to `sdmc:/switch/prototype-nx/game_root/`.
 
 ## Credits
 

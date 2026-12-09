@@ -1,0 +1,63 @@
+name: Deploy the installer to GitHub Pages
+
+# The NRO and the shader cache are not in this repository: they are assets of a release of this repository. Each
+# deployment downloads them into installer/release/, checks them against installer/release/manifest.json and
+# publishes the installer page with them (same origin, so the page can download them).
+# Run it by hand (Actions > Deploy the installer to GitHub Pages > Run workflow) after publishing a new release.
+
+on:
+  push:
+    branches: [main]
+    paths: ['installer/**', '.github/workflows/installer.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to take the files from (empty for the one named in manifest.json)
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          tag="${TAG:-$(jq -r .release_tag installer/release/manifest.json)}"
+          for f in $(jq -r '.builds[] | .nro.file, .shaders[].file' installer/release/manifest.json | sort -u); do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir installer/release --clobber
+          done
+
+      - name: Check them against the manifest
+        run: |
+          jq -r '.builds[] | (.nro, .shaders[]) | "\(.sha256)  installer/release/\(.file)"' installer/release/manifest.json | sha256sum -c -
+
+      - name: Assemble the site
+        run: |
+          mkdir _site
+          cp -r installer/index.html installer/app.js installer/worker.js installer/sw.js installer/background.jpg installer/lib installer/wasm installer/release _site/
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
