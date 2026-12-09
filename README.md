@@ -1,84 +1,84 @@
 <h1 align=center>Blacklight ReSwitch</h1>
 
-<p align=center>Port nativo de <b>Prototype</b> (Xbox 360) para Nintendo Switch: recompilación estática del ejecutable del
-juego y renderizado nativo con deko3d, con generación de fotogramas LSFG.</p>
+<p align=center>A native Nintendo Switch port of <b>Prototype</b> (Xbox 360): the game's executable statically
+recompiled, drawn natively with deko3d, with LSFG frame generation.</p>
 
 > [!IMPORTANT]
-> Este repositorio contiene solo código fuente. No incluye archivos del juego, ni el NRO, ni código generado a partir
-> del ejecutable del juego. Para compilarlo necesitas tu propia copia legal de Prototype para Xbox 360.
+> This repository holds source code only: no game files, no NRO and no code generated from the game's executable.
+> To build it you need your own legal copy of Prototype for the Xbox 360.
 
-## Qué es
+## What it is
 
-- **CPU:** el `default.xex` del juego se recompila de PowerPC a código nativo ARM64 con
-  [rexglue](sdk/). No es un emulador: el juego corre como un programa nativo de la Switch. Algunas funciones muy usadas
-  (el skinning de la multitud, las listas de constantes, etc.) están reescritas a mano para ganar rendimiento.
-- **GPU:** el renderer [Renut](https://github.com/masterspike52/reNut) traduce las llamadas Direct3D del juego y sus
-  shaders de Xenos a deko3d, la API nativa de la GPU de la Switch. Está basado en
+- **CPU:** the game's `default.xex` is recompiled from PowerPC to native ARM64 code with [rexglue](sdk/). It is not an
+  emulator: the game runs as a native Switch program. Some of its hottest functions (the crowd's skinning, the constant
+  lists and others) are rewritten by hand for speed.
+- **GPU:** the [Renut](https://github.com/masterspike52/reNut) renderer translates the game's Direct3D calls and its
+  Xenos shaders to deko3d, the Switch GPU's native API. It is built on
   [renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base).
-- **Imagen fiel:** la imagen es la del original de Xbox 360, sin recortes gráficos para ganar rendimiento.
+- **Faithful picture:** the picture is the Xbox 360 original's, with no graphics cut for speed.
 
-## LSFG (generación de fotogramas)
+## LSFG (frame generation)
 
-Blacklight ReSwitch incluye **LSFG** (Lossless Scaling Frame Generation) sobre deko3d, con
-[lsfg-deko3d](app/thirdparty/lsfg-deko3d). La implementación sigue la de [celosia nx](https://github.com/lemasterxar5/colosia-nx).
+Blacklight ReSwitch includes **LSFG** (Lossless Scaling Frame Generation) on deko3d, through
+[lsfg-deko3d](app/thirdparty/lsfg-deko3d). The implementation follows [celosia nx](https://github.com/lemasterxar5/colosia-nx)'s.
 
-- **Cómo funciona:** genera un fotograma intermedio por cada fotograma real. Con el juego limitado a 30 fps reales,
-  la pantalla muestra 60.
-- **Activarlo:** desde el menú del juego, que se abre con **L + R + −**. Ahí se enciende y se elige entre el modo
-  *Rendimiento* y el modo *Calidad*.
-- **Shaders necesarios:** LSFG necesita la caché de shaders hecha con **tu propia copia de `Lossless.dll`** (Lossless
-  Scaling), preparada en el PC y copiada a `sdmc:/switch/prototype-nx/lsfg/Cache/`. No se distribuye aquí.
+- **How it works:** it generates one frame between every two real ones. With the game capped at 30 real fps, the
+  screen shows 60.
+- **Turning it on:** from the in-game menu, opened with **L + R + −**. It is switched on there, and you choose between
+  the *Performance* and *Quality* modes.
+- **Shaders it needs:** LSFG needs a shader cache made from **your own copy of `Lossless.dll`** (Lossless Scaling),
+  prepared on the PC and copied to `sdmc:/switch/prototype-nx/lsfg/Cache/`. It is not distributed here.
 
-## Rendimiento con relojes de serie
+## Performance at stock clocks
 
-Medido en consola con la prueba automática del proyecto: una partida guiada de 6 minutos, repetida dos veces. Se usó
-la misma build y la misma configuración en las dos, y LSFG no cambia esta cifra, que cuenta solo fotogramas reales.
+Measured on the console with the project's automated test: a scripted 6-minute play session, run twice. Both runs used
+the same build and the same settings. LSFG does not change these figures, which count real frames only.
 
-| Condiciones | fps medios | 1 % bajo |
+| Conditions | Average fps | 1 % low |
 | --- | --- | --- |
-| Modo portátil, relojes de serie (CPU 1020 MHz, GPU 460,8 MHz, RAM 1331 MHz), densidad de multitud 50 %, MSAA 2x, resolución dinámica 540–720p | **24,7 – 24,9** | ~14 |
+| Handheld mode, stock clocks (CPU 1020 MHz, GPU 460.8 MHz, RAM 1331 MHz), 50 % crowd density, 2x MSAA, dynamic resolution 540–720p | **24.7 – 24.9** | ~14 |
 
-- **Con LSFG:** se muestran el doble de fotogramas que los reales, hasta 60 fps en pantalla con el límite de 30.
-- **Objetivo:** 30 fps estables con multitud al 50 %, relojes de serie y sin recortes gráficos. Todavía no se alcanza.
+- **With LSFG:** the screen shows twice the real frames, up to 60 fps with the 30 fps cap.
+- **Goal:** a steady 30 fps at 50 % crowd density, at stock clocks and with no graphics cuts. It is not reached yet.
 
-## Frecuencias recomendadas
+## Recommended clocks
 
-Para mantener los 30 fps en las zonas más cargadas:
+To hold 30 fps in the busiest areas:
 
 | CPU | GPU | RAM |
 | --- | --- | --- |
-| **1428 MHz** | **De serie** | **1600 MHz** |
+| **1428 MHz** | **Stock** | **1600 MHz** |
 
-Subir las frecuencias requiere una herramienta de overclock como sys-clk. Úsala bajo tu responsabilidad.
+Raising the clocks needs an overclocking tool such as sys-clk. Use it at your own risk.
 
-## Compilación
+## Building
 
-Las herramientas y los pasos están en [docs/building.md](docs/building.md): devkitPro (devkitA64, libnx, deko3d), LLVM,
-CMake/Ninja y Python 3. En resumen:
+The tools and the steps are in [docs/building.md](docs/building.md): devkitPro (devkitA64, libnx, deko3d), LLVM,
+CMake/Ninja and Python 3. In short:
 
-1. Extrae el disco y apunta `app/assets` a la carpeta que contiene `default.xex`.
-2. `tools\build_host.bat` y `tools\build_pc.bat` generan el código recompilado y traducen los shaders.
-3. `tools\build_switch.bat` crea el NRO.
+1. Extract the disc and point `app/assets` at the folder that holds `default.xex`.
+2. `tools\build_host.bat` and `tools\build_pc.bat` generate the recompiled code and translate the shaders.
+3. `tools\build_switch.bat` makes the NRO.
 
-**Icono:** el NRO usa `tools/switch/icon/prototype_icon.jpg`, que no se incluye porque es arte oficial del juego. Pon
-ahí un JPG cuadrado de 256×256 de tu elección.
+**Icon:** the NRO uses `tools/switch/icon/prototype_icon.jpg`, which is not included because it is the game's official
+artwork. Put a square 256×256 JPG of your choice there.
 
-## Instalación en la consola
+## Installing on the console
 
-- Copia el NRO y `prototype.toml` a `sdmc:/switch/prototype-nx/`.
-- Copia los archivos del disco a `sdmc:/switch/prototype-nx/game_root/`.
-- Opcional: la caché de LSFG, como se explica arriba.
+- Copy the NRO and `prototype.toml` to `sdmc:/switch/prototype-nx/`.
+- Copy the disc's files to `sdmc:/switch/prototype-nx/game_root/`.
+- Optional: the LSFG cache, as described above.
 
-## Créditos
+## Credits
 
-- **[rexglue](sdk/):** el SDK de recompilación estática.
-- **[reNut](https://github.com/masterspike52/reNut):** el renderer original.
-- **[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base):** sobre ella se construyó
-  este port, y reúne el trabajo de los ports de Switch de los que viene.
-- **[celosia nx](https://github.com/lemasterxar5/colosia-nx) y lsfg-deko3d:** la generación de fotogramas.
-- Las bibliotecas de terceros y sus licencias están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **[rexglue](sdk/):** the static recompilation SDK.
+- **[reNut](https://github.com/masterspike52/reNut):** the original renderer.
+- **[renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base):** the base this port is built
+  on, which gathers the work of the Switch ports it comes from.
+- **[celosia nx](https://github.com/lemasterxar5/colosia-nx) and lsfg-deko3d:** the frame generation.
+- Third-party libraries and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Licencia
+## Licence
 
-GPL-3.0 ([LICENSE](LICENSE)). Prototype es una marca de sus respectivos dueños. Este proyecto no está afiliado ni
-respaldado por ellos.
+GPL-3.0 ([LICENSE](LICENSE)). Prototype is a trademark of its respective owners. This project is not affiliated with
+or endorsed by them.
