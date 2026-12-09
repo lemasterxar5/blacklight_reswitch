@@ -1,0 +1,4 @@
+.DS_Store
+# prototype-nx: Microsoft DXC binaries staged locally from the Windows SDK (not redistributed here)
+bin/
+lib/

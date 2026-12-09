@@ -1,0 +1,41 @@
+# prototype-nx (2026-11-27): Katamari's entries taken out (its addresses). Empty until Prototype's own profiles.
+# katamari-nx: the localized native copies (tools/localize_native.py --list; banjo-nx's method, docs/enhancements.md
+# "Localized copies"). Written 2026-10-30 from the PC sampling profile of title, menus, intro and first gameplay
+# (out/pc_runs/renut4/pc_profile.log, all seven 60-s windows; shares are of every busy sample of every thread).
+# A line is "<address> [options] <what>". The first five carry the hand-written natives (hand.txt): their hooks.
+# The top 100 others of the profile (machine-optimised: localized copies, small callees inlined, direct dispatch).
+# Left out (the copy tool refuses them: an atomic compare-and-swap, state shared with other threads): 826A13D8,
+# 82210630, 826E9E38; the next ones of the profile take their places.
+# prototype-nx (2026-11-28): the three hottest game functions of the console profile (out/switch_logs/run7, 120 s of
+# street gameplay at ~10 fps; banjo_cpu_profiler, shares of every running sample of every thread).
+8281B940 skinning: 4 bones a vertex, position, packed normal and tangent, bounding box (4.1 %)
+82B32CB8 second hottest (1.2 %)
+82BAE938 third hottest (0.9 %)
+# prototype-nx (2026-11-28, second console build): the next three of run8's profile (out/switch_logs/run8)
+82B33900 next hottest (0.9 %)
+827CF9A8 next hottest (0.9 %)
+82A9E350 next hottest (0.7 %)
+# prototype-nx (2026-11-28, third console build): the next three of run9's profile (out/switch_logs/run9)
+82B34208 next hottest without a copy (run9)
+829F0130 next hottest without a copy (run9)
+827D0578 next hottest without a copy (run9)
+# prototype-nx (2026-11-28, fourth console build): the next three of run10's profile (out/switch_logs/run10)
+82A21E68 off hand-written native in app/src/cpu/prototype_natives.cpp (2026-11-29); was: next hottest without a copy (run10)
+828451F0 next hottest without a copy (run10)
+82A37A40 next hottest without a copy (run10)
+# prototype-nx (2026-11-28, fifth console build): the next three of run11's profile (out/switch_logs/run11)
+82BB5A90 next hottest without a copy (run11)
+82B2DDB8 next hottest without a copy (run11)
+82BB5718 next hottest without a copy (run11)
+# prototype-nx (2026-11-28, sixth console build): the next three of run12's profile (out/switch_logs/run12)
+82B16B68 next hottest without a copy (run12); back on 2026-11-28: the build-6 freeze was ssasr_submit_worker / the lock-free queue (run20)
+82A140D0 off hand-written native in app/src/cpu/prototype_natives.cpp (2026-11-29); was: next hottest without a copy (run12); back on 2026-11-28: the build-6 freeze was ssasr_submit_worker / the lock-free queue (run20)
+82858E50 next hottest without a copy (run12); back on 2026-11-28: the build-6 freeze was ssasr_submit_worker / the lock-free queue (run20)
+# prototype-nx (2026-11-28, seventh build): run20's next hottest without a copy (out/switch_logs/run20)
+82B55078 next hottest without a copy (run20)
+82A37EC8 next hottest without a copy (run20)
+82B05B00 next hottest without a copy (run20)
+# prototype-nx (2026-11-29, eighth build): run29's next hottest on "main" (the render-submit thread, 92 % busy) without a copy
+8282EA90 off hand-written native in app/src/cpu/prototype_natives.cpp (2026-11-29); was: next hottest without a copy (run29, main 4.6 %)
+82A21438 next hottest without a copy (run29, main 4.4 %)
+82A1B8B0 next hottest without a copy (run29, main 3.4 %)

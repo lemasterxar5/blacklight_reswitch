@@ -1,0 +1,15 @@
+# prototype-nx: named functions and function boundaries of Prototype (title 4156084E, XDK 2.0.7978), each with its
+# evidence (docs/prototype-notes.md). Katamari's 57 entries were taken out on 2026-11-27: they were its addresses.
+[functions]
+# 2026-11-27, first code generation: "UnresolvedCall ... target not in any function" for three tail calls (b) into
+# starts the analysis did not find, each right after the previous function's terminator (tools/ppc_dis.py):
+"0x826B7700" = { }  # after `b 0x826B76D8`; leaf on r3/r4 (lwz r10,628(r3); beqlr); tail-called from 0x826B8158
+"0x8232E5B8" = { }  # after `bctr`; leaf: three lfs from r4 into this+136..144, li r3,1; tail-called from 0x82418CE8
+"0x82B48530" = { end = 0x82B48538 }  # this-adjust thunk `addi r3,r3,4; b 0x82B42470`; 0x82B48538 starts with mflr
+# Second run: one more from the same this-adjust thunk table (0x82B46680-0x82B466E0, `addi r3,r3,-16|-4; b`):
+"0x82B500A0" = { }  # after the thunk `addi r3,r3,-4; b 0x82B50358` at 0x82B50098; lwz r9,8(r3); from 0x82B466D4
+# Third run (written, with "Unresolved b target 0x82A5ECF0 from 0x82A53690" and a REX_FATAL in its place): the function
+# before it ends in `li r3,14; bl __imp__KeBugCheck` (0x82BA7B44, no return), so the analysis ran on into the next one.
+# 0x82A5ECF0 saves the thread's context (lwz r4,256(r13); lwz r5,356(r4); mfcr; mflr; std r1,48(r5); std r14..r31),
+# reached only through the lone `b` at 0x82A53690 (between zero words): a function of its own.
+"0x82A5ECF0" = { }
