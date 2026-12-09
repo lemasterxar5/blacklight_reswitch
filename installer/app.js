@@ -326,7 +326,14 @@ create.addEventListener('click', () => makePackage(false));
 update.addEventListener('click', () => makePackage(true));
 
 // Local testing only (serve.py --game <folder>): the game folder served by the test server stands for a chosen folder.
-if (new URLSearchParams(location.search).has('test')) {
+if (new URLSearchParams(location.search).get('test') === 'iso') {
+  fetch('./test/iso.json').then((r) => r.json()).then(({ name, size }) => {
+    source = { kind: 'testIso', url: './test/iso', size };
+    chosenView = { name, size };
+    renderChosen();
+    identify();
+  });
+} else if (new URLSearchParams(location.search).has('test')) {
   fetch('./test/list.json').then((r) => r.json()).then((entries) => {
     source = { kind: 'test', entries };
     chosenView = { name: 'test', count: entries.length, size: entries.reduce((s, e) => s + e.size, 0) };

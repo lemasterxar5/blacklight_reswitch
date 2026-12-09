@@ -10,6 +10,8 @@ import argparse, functools, http.server, json, os, re
 ap = argparse.ArgumentParser()
 ap.add_argument('--release', required=True)
 ap.add_argument('--game')
+ap.add_argument('--iso', help='a disc image served as test/iso (open ?test=iso)')
+ap.add_argument('--dll', help='a Lossless.dll served as test/dll')
 ap.add_argument('--out', help='folder for zips posted by a test page')
 ap.add_argument('--port', type=int, default=8642)
 args = ap.parse_args()
@@ -54,6 +56,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = self.path.split('?')[0]
         if path.startswith('/release/') and not path.endswith('.json'):
             return self.send_file(os.path.join(args.release, os.path.basename(path)))
+        if args.iso and path == '/test/iso.json':
+            body = json.dumps({'name': os.path.basename(args.iso), 'size': os.path.getsize(args.iso)}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        if args.dll and path == '/test/dll':
+            return self.send_file(args.dll)
+        if args.iso and path == '/test/iso':
+            return self.send_file(args.iso)
         if args.game and path == '/test/list.json':
             body = json.dumps(game_list()).encode()
             self.send_response(200)

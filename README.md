@@ -84,8 +84,15 @@ for the microSD from your own copy of the game. It runs entirely in your browser
    The zip is written to disk as it is made; the full one is about 7.4 GB.
 4. **Copy it to the Switch:** extract the zip to the **root** of the microSD. It creates `switch/prototype-nx/` with
    `renut.nro`, `deko3d_shaders.bin`, `lsfg/` and `game_root/`.
-5. **Play:** start `renut.nro` from the Homebrew Menu in title takeover mode (launch a game while holding **R**), or
-   make a forwarder for it. `prototype.toml`, with your options, is created at the first start.
+5. **Make the four-core forwarder (required for full speed):** in [Sphaira](https://github.com/ITotalJustice/sphaira/releases),
+   create a forwarder for `sdmc:/switch/prototype-nx/renut.nro` and start the game from it.
+   - The **first** launch from the forwarder writes the four-core NPDM
+     (`sdmc:/atmosphere/contents/<forwarder id>/exefs/main.npdm`). Close the game and launch the forwarder **again**:
+     from then on the game runs on **4 CPU cores** (0–3).
+   - Started from the Homebrew Menu (title takeover, holding **R**), the game gets only the **3 cores** of a homebrew
+     launch and runs noticeably slower. The performance figures above are with four cores.
+   - Four-core mode is on by default; it can be turned off in the in-game menu (**L + R + −**). Keep it on.
+6. **Play:** `prototype.toml`, with your options, is created at the first start.
 
 **By hand:** download `renut.nro`, `deko3d_shaders.bin` and `deko3d_shaders.bin.idx` from the release into
 `sdmc:/switch/prototype-nx/`, and copy the disc's files (without `$SystemUpdate`) to `sdmc:/switch/prototype-nx/game_root/`.
