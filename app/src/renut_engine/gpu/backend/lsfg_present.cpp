@@ -43,10 +43,15 @@
 // real one, each shown for one refresh, so a real frame takes two refreshes at least (30 real, 60 shown).
 // prototype-nx (2026-12-08): r101-r102 had a mode 2 (x3, 20 real); the user: "quitar el lsfg 20x3 por que es muy malo".
 // The present path keeps its multi-frame form (kMaxGens) with the one mode.
-REXCVAR_DEFINE_INT32(prototype_lsfg_mode, 1, "Prototype/Graphics",
-                     "Frame generation (LSFG): 1 one generated frame per real one, the real frames held at 30 (60 shown); "
-                     "0 off. Renut's menu changes it at once")
-    .range(0, 1);
+// prototype-nx (2026-12-10, r111, the user: "haz la siguiente build donde el framegen este apagado por defecto"): 0.
+// prototype-nx (2026-12-10, r111, the user: "añade opcion 25 x 2 y 20x2 al framegen"): modes 2 and 3, still one generated
+// frame per real one, the real frames held at 25 / 20 (50 / 40 shown). On the 60 Hz display those images last one or two
+// refreshes (the present thread spaces them evenly in time; the display rounds each to a refresh).
+REXCVAR_DEFINE_INT32(prototype_lsfg_mode, 0, "Prototype/Graphics",
+                     "Frame generation (LSFG), one generated frame per real one: 1 the real frames held at 30 (60 "
+                     "shown), 2 at 25 (50 shown), 3 at 20 (40 shown); 0 off (the default since r111). Renut's menu "
+                     "changes it at once")
+    .range(0, 3);
 REXCVAR_DEFINE_BOOL(prototype_lsfg_performance, true, "Prototype/Graphics",
                     "LSFG's light (performance) network, as colosia-nx runs it");
 REXCVAR_DEFINE_INT32(prototype_lsfg_flow, 4, "Prototype/Graphics",
@@ -451,6 +456,7 @@ struct Job {
   uint32_t gens = 0;  // generated frames shown before the real one (0: not ready yet)
   int interval_gen = 1, interval_real = 1;
   double step_ns = 0;  // the measured real interval over gens + 1: each image's time on screen
+  bool hold = false;  // r111's modes 2 / 3: the real image too keeps its step before the slot is freed (holds 25 / 20)
 };
 constexpr uint32_t kMaxGens = 1;  // x2 only (r101-r102's x3 removed 2026-12-08)
 
@@ -579,6 +585,11 @@ void PresentWorker() {
         svcSleepThread(int64_t(std::min<uint64_t>(until - NowNs(), 1000000)));
     }
     show(st.disp_real[k]->image, job.interval_real, false);
+    if (job.hold) {  // r111: the real image its share too, so the slots' backpressure holds the game at 25 / 20
+      const uint64_t until = NowNs() + uint64_t(std::max(0.0, job.step_ns - 2e6));
+      while (NowNs() < until)
+        svcSleepThread(int64_t(std::min<uint64_t>(until - NowNs(), 1000000)));
+    }
     dkQueueSignalFence(st.present_queue, &st.done[k], false);
     dkQueueFlush(st.present_queue);
     {
@@ -622,7 +633,7 @@ uint32_t Planned(bool, uint32_t swap_images) {
   }
   if (mode <= 0 || blur::g_prototype_game_menu_open.load(std::memory_order_relaxed))
     return 0;
-  return 1u;  // x2 only (the user, 2026-12-05; x3 removed 2026-12-08)
+  return 1u;  // x2 only (the user, 2026-12-05; x3 removed 2026-12-08); r111's modes 2 / 3 are x2 held at 25 / 20
 }
 
 bool Active() {
@@ -796,7 +807,11 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   job.k = k;
   job.gens = ready ? std::min(st.gen->GeneratedCount(), kMaxGens) : 0u;
   job.interval_real = 1;
-  job.step_ns = st.real_ema_ns / double(job.gens + 1);
+  // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
+  const int mode_now = REXCVAR_GET(prototype_lsfg_mode);
+  const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
+  job.hold = hold_ns > 0;
+  job.step_ns = std::max(st.real_ema_ns, hold_ns) / double(job.gens + 1);
   job.interval_gen = std::clamp(int(job.step_ns / kRefreshNs), 1, 4);  // down: the wait below does the rest
   {
     std::lock_guard lock(st.mutex);

@@ -4,10 +4,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>  // pgr4-nx (2026-12-09): offsetof in the cursor's checks
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <algorithm>  // pgr4-nx (std::sort: the op census)
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -43,6 +45,13 @@ REXCVAR_DEFINE_INT32(banjo_renut_record_worker_core, 0, "Banjo",
 // banjo-nx (2026-11-21, the user's "build core 3"): banjo_renut_record.h.
 // banjo-nx (2026-11-21): on by default on the Switch after console runs c42 (A/B 182: render thread -5.0 % a draw,
 // 68 of 68 pairs; fps +2.8 %) and c43 (batch 2 with it: 6.83 us a draw by day against 7.35). 4-core mode only.
+// Port 440 (2026-11-30; Theft4-NX's U31: its stage never started under banjo_system_core 0): see StageCore.
+REXCVAR_DEFINE_BOOL(renut_stage_core3_fallback, false, "Renut",
+                    "deko3d command stage without the base's system core (banjo_system_core 0, a port with its own "
+                    "thread layout): the stage on core 3 when the process has it, at its priority, sharing the core "
+                    "with whatever the port put there (a placement change, so off by default). false: the stage needs "
+                    "the system core or banjo_deko3d_command_stage_any_core, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_deko3d_command_stage, BANJO_SWITCH_DEFAULT(true, false), "Banjo/Enhancements",
                     "deko3d renderer (2026-11-21, the core-3 command stage): the render thread records its command "
                     "list into a stream and a thread on the system core (core 3, 4-core mode only) plays it into "
@@ -114,6 +123,7 @@ REXCVAR_DECLARE(bool, banjo_cpu_verify);
 #if REX_PLATFORM_SWITCH
 extern "C" int RexSwitchSystemCore(void);
 extern "C" bool RexSwitchMoveCurrentThreadToSystemCore(int priority);
+extern "C" unsigned RexSwitchProcessCoreMask(void);  // port 440
 #endif
 
 namespace banjo::renut_gpu::record {
@@ -138,6 +148,8 @@ enum Op : uint16_t {
   kD3ReportCounter, kD3ImageTrack, kD3VerifyShared,
   kStageCall,  // banjo-nx (2026-11-21, item 5): StageCall
   kD3PushUniformRaw,  // banjo-nx (2026-11-21, item 3): detail::PushUniformRawBegin
+  kD3InvalidateZcull,  // port 426 (Theft4-NX U32): the depth restore's Zcull drop (its U31 crashed calling plume on the proxy)
+  kD3BindComputeImage,  // ssasr-nx (2026-12-01, the compute scan-out): plume::Deko3DBindComputeImage
   kOpCount
 };
 
@@ -180,15 +192,63 @@ uint64_t g_played = 0;     // chunks played (worker, under g_mutex)
 std::atomic<uint64_t> g_commands{0}, g_chunks{0}, g_drains{0}, g_drain_wait_us{0}, g_worker_busy_us{0}, g_lists{0},
     g_direct_lists{0}, g_wakes{0};
 
+// pgr4-nx (2026-12-08, renut_proxy_op_census, diagnostics): the commands the stage played, by kind (the 10 s line's most
+// frequent), to find commands recorded at every draw that change nothing. Counted on the stage's thread.
+REXCVAR_DEFINE_BOOL(renut_proxy_op_census, false, "Renut/Diagnostics",
+                    "Renut's deko3d command stage: a 10 s count of the commands it played by kind (the record worker's "
+                    "line). Diagnostics")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+bool OpCensusOn() {
+  static const bool on = REXCVAR_GET(renut_proxy_op_census);
+  return on;
+}
+std::atomic<uint64_t> g_op_counts[kOpCount] = {};
+constexpr const char *kOpNames[kOpCount] = {
+    "Begin", "End", "Barriers", "Dispatch", "Draw", "DrawIndexed", "SetPipeline", "SetComputeLayout", "SetComputePush",
+    "SetComputeSet", "SetGraphicsLayout", "SetGraphicsPush", "SetGraphicsSet", "SetGraphicsSetDynamic",
+    "SetRootDescriptor", "SetIndexBuffer", "SetVertexBuffers", "SetViewports", "SetScissors", "SetFramebuffer",
+    "SetDepthBias", "SetStencilReference", "ClearColor", "ClearDepthStencil", "CopyBufferRegion", "CopyTextureRegion",
+    "CopyBuffer", "CopyTexture", "ResolveTexture", "ResolveTextureRegion", "DiscardTexture", "ResetQueryPool",
+    "WriteTimestamp", "BlendConstants", "D3PushUniform", "D3BindUniform", "D3BindStorage", "D3SetSharedWords",
+    "D3SharedLines", "D3BindFragTextures", "D3BindMemExport", "D3BindFetchData", "D3FlushL2", "D3DiscardNextDraw",
+    "D3SampleMask", "D3NextPrimitive", "D3BufferWait", "D3ReportCounter", "D3ImageTrack", "D3VerifyShared",
+    "StageCall", "D3PushUniformRaw", "D3InvalidateZcull", "D3BindComputeImage"};
+static_assert(sizeof(kOpNames) / sizeof(kOpNames[0]) == kOpCount);
+std::string OpCensusReport() {
+  if (!OpCensusOn())
+    return {};
+  std::vector<std::pair<uint64_t, int>> ops;
+  for (int i = 0; i < kOpCount; ++i)
+    if (const uint64_t n = g_op_counts[i].exchange(0, std::memory_order_relaxed))
+      ops.emplace_back(n, i);
+  std::sort(ops.begin(), ops.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+  std::string out = "; commands played by kind (renut_proxy_op_census):";
+  for (size_t k = 0; k < ops.size() && k < 16; ++k)
+    out += fmt::format(" {} {},", kOpNames[ops[k].second], ops[k].first);
+  return out;
+}
+
 bool On() {
   static const bool on = EnhancementActive(EnhancementGroup::kCpu, REXCVAR_GET(banjo_renut_record_worker));
   return on && RecordWorkerAbOn();
 }
+#if REX_PLATFORM_SWITCH
+// Port 440 (2026-11-30; Theft4-NX's U31, renut_stage_core3_fallback): the stage's core. The base's system core when there
+// is one; without it (a port that runs banjo_system_core 0 and places its own threads), core 3 when the key is on and the
+// process has core 3; else -1 (as before: the stage needs the system core or banjo_deko3d_command_stage_any_core).
+int StageCore() {
+  const int sys = RexSwitchSystemCore();
+  if (sys >= 0)
+    return sys;
+  static const bool fallback = REXCVAR_GET(renut_stage_core3_fallback);
+  return fallback && (RexSwitchProcessCoreMask() & 0x8u) ? 3 : -1;
+}
+#endif
 // banjo-nx (2026-11-21): the deko3d command stage, in 4-core mode only (on the game's cores it would take their time).
 bool StageOn() {
 #if defined(PLUME_DEKO3D) && REX_PLATFORM_SWITCH
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) &&
-                         (RexSwitchSystemCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));
+                         (StageCore() >= 0 || REXCVAR_GET(banjo_deko3d_command_stage_any_core));  // port 440
   return on && g_ab_off.load(std::memory_order_relaxed) != 182;
 #elif defined(PLUME_DEKO3D)
   static const bool on = REXCVAR_GET(banjo_deko3d_command_stage) && REXCVAR_GET(banjo_deko3d_command_stage_any_core);
@@ -220,13 +280,22 @@ void Worker() {
 #if REX_PLATFORM_SWITCH
   if (g_deko3d_stage) {
     const int priority = REXCVAR_GET(banjo_deko3d_command_stage_priority);
-    const bool moved = RexSwitchMoveCurrentThreadToSystemCore(priority);
-    REXLOG_INFO("[renut] deko3d command stage: thread on the system core {}{} at priority 0x{:X}", RexSwitchSystemCore(),
+    // Port 440: without the base's system core, pinned to core 3 (StageCore, renut_stage_core3_fallback) at the same
+    // priority, through the wrap that keeps core 3 in the mask; otherwise as before.
+    const bool system = RexSwitchSystemCore() >= 0;
+    const int core = StageCore();
+    const bool moved = system || core < 0 ? RexSwitchMoveCurrentThreadToSystemCore(priority)
+                                          : RexSwitchSetCurrentThreadCoresWithSystem(core, 1u << core) &&
+                                                RexSwitchSetCurrentThreadPriorityOk(priority);
+    NameHostThread("renut stage");  // port 431 (Theft4-NX's U20)
+    REXLOG_INFO("[renut] deko3d command stage: thread on {} core {}{} at priority 0x{:X}",
+                system ? "the system" : core >= 0 ? "the fallback (renut_stage_core3_fallback)" : "no", core,
                 moved ? "" : " (NOT accepted)", priority);
   } else {
   const int core = REXCVAR_GET(banjo_renut_record_worker_core);
   const bool priority_ok = RexSwitchSetCurrentThreadPriorityOk(kWorkerPriority);
   const bool core_ok = core < 0 || RexSwitchPinCurrentThreadToCore(core);
+  NameHostThread("renut record");  // port 431
   REXLOG_INFO("[renut] record worker at priority 0x{:X}{}, {}", kWorkerPriority, priority_ok ? "" : " (NOT accepted)",
               core < 0 ? std::string("not pinned") : fmt::format("core {}{}", core, core_ok ? "" : " (NOT accepted)"));
   }
@@ -420,6 +489,8 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     const Header &h = *reinterpret_cast<const Header *>(p);
     const uint8_t *next = p + h.size;
     p += sizeof(Header);
+    if (OpCensusOn() && h.op < kOpCount) [[unlikely]]  // pgr4-nx (2026-12-08, renut_proxy_op_census): the stage's count
+      g_op_counts[h.op].store(g_op_counts[h.op].load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
     switch (Op(h.op)) {
     case kBegin: cmd->begin(); break;
     case kEnd: cmd->end(); break;
@@ -586,6 +657,12 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
       plume::Deko3DBindStorage(cmd, b.slot, b.address, b.size);
       break;
     }
+    case kD3BindComputeImage: {  // ssasr-nx (2026-12-01): the binding, the set (as its address) and the slot
+      const BindBufHead &b = At<BindBufHead>(p);
+      plume::Deko3DBindComputeImage(cmd, b.slot,
+                                    reinterpret_cast<const plume::RenderDescriptorSet *>(uintptr_t(b.address)), b.size);
+      break;
+    }
     case kD3SetSharedWords: {
       const SharedWordsHead &w = At<SharedWordsHead>(p);
       if (w.has) {
@@ -613,6 +690,7 @@ void Play(plume::RenderCommandList *cmd, const uint8_t *p, const uint8_t *end) {
     }
     case kD3FlushL2: plume::Deko3DFlushL2(cmd); break;
     case kD3DiscardNextDraw: plume::Deko3DDiscardNextDraw(cmd); break;
+    case kD3InvalidateZcull: plume::Deko3DInvalidateZcull(cmd); break;  // port 426
     case kD3SampleMask: plume::Deko3DSetSampleMask(cmd, At<CountHead>(p).count); break;
     case kD3NextPrimitive: plume::Deko3DSetNextPrimitive(cmd, At<CountHead>(p).count); break;
     case kD3BufferWait: {
@@ -669,23 +747,9 @@ public:
   // recorder's (the chunk's 'used' is written at Publish), and whether this command reaches the hand-over is decided
   // here, before the payload's stores (after them Done loaded the chunk, its 'used' and the counts again: a byte store
   // may alias them).
-  uint8_t *Emit(Op op, size_t payload) {
-    const size_t size = sizeof(Header) + ((payload + 7) & ~size_t(7));
-    uint8_t *p = wp_;
-    if (__builtin_expect(size_t(end_ - p) < size, 0)) {  // (no chunk yet: both null)
-      Publish(true);
-      p = wp_;
-    }
-    uint8_t *const next = p + size;
-    wp_ = next;
-    const uint32_t n = ++commands_;
-    due_ = next >= publish_at_ || n >= publish_commands_;
-    Header &h = *reinterpret_cast<Header *>(p);
-    h.op = op;
-    h.pad = 0;
-    h.size = uint32_t(size);
-    return p + sizeof(Header);
-  }
+  // pgr4-nx (2026-12-09, the inlining pass): the cursor is g_emit (banjo_renut_record.h), and the emit its
+  // EmitInline, so the hot pushes there emit inline too; a full chunk goes through EmitSlow (below).
+  uint8_t *Emit(Op op, size_t payload) { return EmitInline(op, payload); }
 
   template <typename T>
   static uint8_t *Put(uint8_t *p, const T &v) {
@@ -706,8 +770,8 @@ public:
   // Hands the recorded chunk to the worker (always when 'full'; else once enough is recorded).
   void Publish(bool full) {
     if (cur_)
-      cur_->used = size_t(wp_ - cur_->bytes.get());  // (batch 3: the write pointer is the recorder's)
-    if (cur_ && cur_->used && (full || cur_->used >= kPublishBytes || commands_ >= publish_commands_)) {
+      cur_->used = size_t(g_emit.wp - cur_->bytes.get());  // (batch 3: the write pointer is the recorder's)
+    if (cur_ && cur_->used && (full || cur_->used >= kPublishBytes || g_emit.commands >= g_emit.publish_commands)) {
       Chunk *c = cur_;
       cur_ = nullptr;
       c->target = real;  // every command since the last hand-over is for the list open now (Wrap)
@@ -723,8 +787,8 @@ public:
         g_wakes.fetch_add(1, std::memory_order_relaxed);
       }
       g_chunks.fetch_add(1, std::memory_order_relaxed);
-      g_commands.fetch_add(commands_, std::memory_order_relaxed);
-      commands_ = 0;
+      g_commands.fetch_add(g_emit.commands, std::memory_order_relaxed);
+      g_emit.commands = 0;
     }
     if (!cur_) {
       std::lock_guard lock(g_mutex);
@@ -736,10 +800,10 @@ public:
     if (!cur_)
       cur_ = new Chunk();
     uint8_t *const base = cur_->bytes.get();
-    wp_ = base + cur_->used;
-    end_ = base + kChunkBytes;
-    publish_at_ = base + kPublishBytes;
-    due_ = false;
+    g_emit.wp = base + cur_->used;
+    g_emit.end = base + kChunkBytes;
+    g_emit.publish_at = base + kPublishBytes;
+    g_emit.due = false;
   }
 
   void Drain() {
@@ -762,7 +826,7 @@ public:
 
   // A command ends; it goes out once the chunk has enough (the worker starts early in a list).
   void Done() {
-    if (due_)
+    if (g_emit.due)
       Publish(false);
   }
 
@@ -940,7 +1004,6 @@ public:
   }
 
   // banjo-nx (2026-11-21, the deko3d command stage): banjo_renut_record.h's wrappers.
-  uint32_t publish_commands_ = kPublishCommands;
   uint64_t buffer_waits_ = 0;
   void D3PushUniform(uint64_t address, uint32_t ubo_size, uint32_t offset, const void *data, uint32_t size) {
     uint8_t *p = Emit(kD3PushUniform, Size<PushUniformHead>() + Size<uint8_t>(size));
@@ -1014,7 +1077,7 @@ public:
     Done();
   }
 #endif
-  bool Pending() const { return cur_ && wp_ != cur_->bytes.get(); }
+  bool Pending() const { return cur_ && g_emit.wp != cur_->bytes.get(); }
   uint64_t calls_ = 0;  // StageCall's serials (render thread)
   uint64_t Call(void (*fn)(const void *), const void *args, uint32_t size) {
     const uint64_t serial = ++calls_;
@@ -1029,12 +1092,7 @@ public:
 
 private:
   Chunk *cur_ = nullptr;
-  uint32_t commands_ = 0;
-  // banjo-nx (2026-11-21, batch 3): see Emit.
-  uint8_t *wp_ = nullptr;
-  uint8_t *end_ = nullptr;
-  uint8_t *publish_at_ = nullptr;
-  bool due_ = false;
+  // (the write cursor, which was members here: g_emit since 2026-12-09, banjo_renut_record.h)
 
   void PutPtr(Op op, const void *ptr) {
     Put(Emit(op, Size<Ptr>()), Ptr{ptr});
@@ -1064,6 +1122,26 @@ private:
 };
 
 Recorder g_recorder;
+static_assert(sizeof(Header) == 8 && offsetof(Header, op) == 0 && offsetof(Header, size) == 4);
+static_assert(sizeof(PushUniformHead) == 24 && sizeof(CountHead) == 4 && sizeof(FetchHead) == 16);
+static_assert(kEmitOpD3PushUniform == kD3PushUniform && kEmitOpD3SharedLines == kD3SharedLines &&
+              kEmitOpD3BindFetchData == kD3BindFetchData && kEmitOpD3PushUniformRaw == kD3PushUniformRaw);
+static_assert(kEmitChunkPublishCommands == kPublishCommands);
+}  // namespace
+EmitCursor g_emit;  // pgr4-nx (2026-12-09): see banjo_renut_record.h
+uint8_t *EmitSlow(uint16_t op, size_t size) {
+  g_recorder.HandNow();  // the chunk out, a new one in (Publish(true))
+  uint8_t *const p = g_emit.wp;
+  uint8_t *const next = p + size;
+  g_emit.wp = next;
+  const uint32_t n = ++g_emit.commands;
+  g_emit.due = next >= g_emit.publish_at || n >= g_emit.publish_commands;
+  const uint64_t head = uint64_t(op) | uint64_t(uint32_t(size)) << 32;
+  std::memcpy(p, &head, sizeof(head));
+  return p + sizeof(head);
+}
+void EmitPublishDue() { g_recorder.DonePublic(); }
+namespace {
 // banjo-nx (2026-11-21, the deko3d command stage): a list is open on the proxy (between the Wrap that gave it and the
 // next Wrap); the image tables' updates then go into the stream (render thread only).
 bool g_stage_list = false;
@@ -1071,13 +1149,15 @@ std::atomic<uint64_t> g_image_tracks{0}, g_image_tracks_direct{0}, g_image_track
 
 #if defined(PLUME_DEKO3D)
 std::atomic<uint64_t> g_destroy_drains{0};
+// pgr4-nx (2026-12-05): those drains by the object's kind (plume_deko3d.h Deko3DBeforeDestroy: 1-8).
+std::atomic<uint64_t> g_destroy_drain_kinds[9]{};
 // banjo-nx (2026-11-21, batch 2): RetiredFreeScope's flag and the destructors it let go without a drain.
 bool g_retired_free = false;
 std::atomic<uint64_t> g_retired_free_skips{0};
 // plume's object destructors (g_deko3dBeforeDestroyHook): on the render thread with a stage list open and anything
 // recorded not played yet, the stage plays it all first (a command naming the object may be among it). The objects
 // retired with the frame go when the stream is empty (the frame's drain came first): a test, no wait.
-void BeforeDestroyHook() {
+void BeforeDestroyHook(int kind) {
   if (!g_stage_list || !t_recording_thread)
     return;
   if (g_retired_free) {
@@ -1092,6 +1172,7 @@ void BeforeDestroyHook() {
   if (busy) {
     g_recorder.Drain();
     g_destroy_drains.fetch_add(1, std::memory_order_relaxed);
+    g_destroy_drain_kinds[kind >= 1 && kind <= 8 ? kind : 0].fetch_add(1, std::memory_order_relaxed);
   }
 }
 
@@ -1141,7 +1222,7 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
 #if defined(PLUME_DEKO3D)
       if (deko3d) {
         g_deko3d_stage = true;  // before the worker starts (it reads it once)
-        g_recorder.publish_commands_ = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_batch));
+        g_emit.publish_commands = uint32_t(REXCVAR_GET(banjo_deko3d_command_stage_batch));
         g_recorder.verify_ = REXCVAR_GET(banjo_deko3d_command_stage_verify);
         g_proxy = &g_recorder;
         plume::Deko3DSetImageTrackHook(&ImageTrackHook);
@@ -1161,20 +1242,20 @@ plume::RenderCommandList *Wrap(plume::RenderCommandList *real) {
 
 #if defined(PLUME_DEKO3D)
 namespace detail {
-void PushUniform(uint64_t address, uint32_t uboSize, uint32_t offset, const void *data, uint32_t size) {
-  g_recorder.D3PushUniform(address, uboSize, offset, data, size);
-}
+// (PushUniform, SharedLinesWritten, BindFetchData, PushUniformRawBegin/End: inline in the header since 2026-12-09)
 void BindUniform(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindUniform, slot, address, size); }
 void BindStorage(uint32_t slot, uint64_t address, uint32_t size) { g_recorder.D3BindBuf(kD3BindStorage, slot, address, size); }
+void BindComputeImage(uint32_t binding, const plume::RenderDescriptorSet *set, uint32_t descriptorIndex) {
+  g_recorder.D3BindBuf(kD3BindComputeImage, binding, uint64_t(uintptr_t(set)), descriptorIndex);  // ssasr-nx (2026-12-01)
+}
 void SetSharedWords(const void *cpu, uint32_t size) { g_recorder.D3SetSharedWords(cpu, size); }
-void SharedLinesWritten(uint32_t lines) { g_recorder.D3Word(kD3SharedLines, lines); }
 void BindFragmentTextures(uint32_t first, const uint32_t *slots, uint32_t count) {
   g_recorder.D3FragTextures(first, slots, count);
 }
 void BindMemExport(const plume::RenderBuffer *buffer) { g_recorder.D3Ptr(kD3BindMemExport, buffer); }
-void BindFetchData(uint64_t address, uint32_t size) { g_recorder.D3FetchData(address, size); }
 void FlushL2() { g_recorder.D3Bare(kD3FlushL2); }
 void DiscardNextDraw() { g_recorder.D3Bare(kD3DiscardNextDraw); }
+void InvalidateZcull() { g_recorder.D3Bare(kD3InvalidateZcull); }  // port 426
 void SetSampleMask(uint32_t mask) { g_recorder.D3Word(kD3SampleMask, mask); }
 void SetNextPrimitive(uint32_t primitive) { g_recorder.D3Word(kD3NextPrimitive, primitive); }
 void BufferWait(uint32_t invalidate, bool countsAsBufferWait) { g_recorder.D3BufferWait(invalidate, countsAsBufferWait); }
@@ -1182,13 +1263,6 @@ uint64_t BufferWaits() { return g_recorder.buffer_waits_; }
 void ReportCounter(const plume::RenderQueryPool *pool, uint32_t index, uint32_t counter) {
   g_recorder.D3ReportCounter(pool, index, counter);
 }
-uint8_t *PushUniformRawBegin(uint64_t address, uint32_t uboSize, uint32_t offset, uint32_t size, bool nanFlush) {
-  uint8_t *p = g_recorder.EmitPublic(kD3PushUniformRaw, (sizeof(PushUniformHead) + 7) / 8 * 8 + (size + 7u) / 8 * 8);
-  const PushUniformHead head{address, uboSize, offset, size, nanFlush ? 1u : 0u};
-  std::memcpy(p, &head, sizeof(head));
-  return p + (sizeof(PushUniformHead) + 7) / 8 * 8;
-}
-void PushUniformRawEnd() { g_recorder.DonePublic(); }
 }  // namespace detail
 #endif
 
@@ -1199,6 +1273,22 @@ void Drain() {
 
 uint64_t StageCall(void (*fn)(const void *args), const void *args, uint32_t size) {
   return g_recorder.Call(fn, args, size);
+}
+
+// pgr4-nx (2026-12-08, A/B 526): the kick copier's thread on the stage's core, one priority step below the stage, so it
+// takes the time the stage leaves (the core was ~55 % idle in PGR4's race).
+void OnKickCopierStart() {
+#if REX_PLATFORM_SWITCH
+  const int priority = std::min(int(REXCVAR_GET(banjo_deko3d_command_stage_priority)) + 1, 0x3F);
+  const bool system = RexSwitchSystemCore() >= 0;
+  const int core = StageCore();
+  const bool moved = system || core < 0 ? RexSwitchMoveCurrentThreadToSystemCore(priority)
+                                        : RexSwitchSetCurrentThreadCoresWithSystem(core, 1u << core) &&
+                                              RexSwitchSetCurrentThreadPriorityOk(priority);
+  NameHostThread("renut kick copies");
+  REXLOG_INFO("[renut] kick copier (renut_kick_copies_off_thread): thread on {} core {}{} at priority 0x{:X}",
+              system ? "the system" : core >= 0 ? "the fallback" : "no", core, moved ? "" : " (NOT accepted)", priority);
+#endif
 }
 
 void Hand() {
@@ -1305,20 +1395,27 @@ void Report(int seconds) {
 #if defined(PLUME_DEKO3D)
   const uint64_t destroy_drains = g_destroy_drains.exchange(0, std::memory_order_relaxed);
   const uint64_t retired_skips = g_retired_free_skips.exchange(0, std::memory_order_relaxed);
+  uint64_t kinds[9];
+  for (int i = 0; i < 9; ++i)
+    kinds[i] = g_destroy_drain_kinds[i].exchange(0, std::memory_order_relaxed);
 #else
   const uint64_t destroy_drains = 0;
   const uint64_t retired_skips = 0;
+  const uint64_t kinds[9] = {};
 #endif
   REXLOG_INFO("[renut] record worker (banjo_renut_record_worker{}): {} lists through it, {} direct; {} commands in {} "
               "chunks ({} wakes); worker playing {:.1f} ms; the render thread waited {:.1f} ms in {} drains; image "
               "tables' updates {} in the stream, {} direct, {} off the render thread with a stage list open; drains "
-              "before an object went {} ({} retired objects went without one); shared copies checked {}, differ {}",
+              "before an object went {} (buffers {}, textures {}, descriptor sets {}, query pools {}, pipelines {}, views {}, compute {}, framebuffers {}; {} retired "
+              "objects went without one); shared copies checked {}, differ {}{}",
               g_deko3d_stage ? ", banjo_deko3d_command_stage" : "", lists, direct, commands, chunks, wakes,
               double(busy_us) / 1000.0, double(wait_us) / 1000.0, drains,
               g_image_tracks.exchange(0, std::memory_order_relaxed),
               g_image_tracks_direct.exchange(0, std::memory_order_relaxed),
-              g_image_tracks_other_thread.exchange(0, std::memory_order_relaxed), destroy_drains, retired_skips,
-              g_shared_checked.exchange(0, std::memory_order_relaxed), g_shared_differ.load(std::memory_order_relaxed));
+              g_image_tracks_other_thread.exchange(0, std::memory_order_relaxed), destroy_drains, kinds[1], kinds[2],
+              kinds[3], kinds[4], kinds[5], kinds[6], kinds[7], kinds[8], retired_skips,
+              g_shared_checked.exchange(0, std::memory_order_relaxed), g_shared_differ.load(std::memory_order_relaxed),
+              OpCensusReport());
 }
 
 }  // namespace banjo::renut_gpu::record

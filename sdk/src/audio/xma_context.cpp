@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>  // port 421: std::nothrow, std::bad_alloc
 #include <set>
 #include <system_error>
 #include <thread>
@@ -42,6 +43,7 @@
 
 #if defined(__aarch64__) && !REX_ARCH_AMD64
 #include <arm_neon.h>
+#include <arm_acle.h>
 #endif
 
 extern "C" {
@@ -110,6 +112,16 @@ REXCVAR_DEFINE_BOOL(audio_xma_output_done_when_drained, false, "Audio",
                     "every sample) clears output_buffer_valid, as Xenia clears it whenever the ring is empty after a "
                     "pass: the sound is done. false = only a pass that wrote PCM and filled the ring clears it "
                     "(banjo-nx's rule)");
+// Port 613 (f3-nx v1.0.2, YottaImoto/F3NX 5c276b60, its xma_context.cpp of 2026-12-07, the title music that kept playing
+// over the intro): a decode stores its snapshot's loop count back only when the decode changed it (a pass of a counted
+// loop). The guest's own change made during the decode (XMASetLoopData, or a loop's exit: the count set to 0) was undone
+// by storing the snapshot's count back, and the loop went on (as port 57 found for output_buffer_read_offset). A decode
+// and the guest that both change it in one pass: the decode's count, as before.
+REXCVAR_DEFINE_BOOL(xma_loop_count_guest_kept, true, "Audio",
+                    "XMA: a decode stores its loop count back only when it changed it, so the game's own change made "
+                    "during the decode (a loop's exit) stays (f3-nx). false: the decode's snapshot always stored back "
+                    "(the game's change undone)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // blur-nx (2026-11-12, CPU batch 3; port 111): 24 filled in Blur's first race minute and answered 26 % of the frames; 256
 // answered 65 % (the XMA Decoder 15.2 -> 10.9 ms a frame, 23.84 -> 24.77 fps on the console, 0 differences in the sampled
 // verify). It is heap: the heap's room at the race's end was 834 MB with 24 and about 600 MB with 256 (Blur's texture
@@ -656,10 +668,10 @@ uint64_t PacketKey(uint64_t seed, const uint8_t* data, size_t size) {
     uint64_t v0, v1;
     std::memcpy(&v0, data + i, 8);
     std::memcpy(&v1, data + i + 8, 8);
-    a = __builtin_aarch64_crc32cx(a, v0);
-    b = __builtin_aarch64_crc32cx(b, v1);
+    a = __crc32cd(a, v0);
+    b = __crc32cd(b, v1);
   }
-  for (; i < size; ++i) a = __builtin_aarch64_crc32cb(a, data[i]);
+  for (; i < size; ++i) a = __crc32cb(a, data[i]);
   return (uint64_t(b) << 32 | a) ^ seed * 0x9E3779B97F4A7C15ull;
 #else
   uint64_t h = seed * 0x9E3779B97F4A7C15ull ^ size;
@@ -683,18 +695,25 @@ uint64_t PairKey(uint64_t prev_hash, uint64_t hash) {
 // The key table's first slot for a key (the keys are CRC / multiply-xor mixes: their low bits are spread).
 size_t SlotOf(const FrameCache& c, uint64_t key) { return size_t(key ^ (key >> 32)) & (c.table.size() - 1); }
 
+// True when one more key would pass half the key table (InsertKey doubles it first).
+bool KeysFull(const FrameCache& c) { return (c.table_used + 1) * 2 > c.table.size(); }
+
+// The key table doubled. Port 421: std::bad_alloc from the new array leaves the table as it was (it is made before the
+// swap); AddNode makes this room before it takes a node. Under the cache's lock.
+void GrowKeys(FrameCache& c) {
+  std::vector<FrameCache::KeySlot> old(c.table.size() * 2);
+  old.swap(c.table);
+  for (const FrameCache::KeySlot& s : old) {
+    if (!s.index_plus1) continue;
+    size_t i = SlotOf(c, s.key);
+    while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
+    c.table[i] = s;
+  }
+}
+
 // One more (key, node) in the key table, doubled when it would pass half full. Under the cache's lock.
 void InsertKey(FrameCache& c, uint64_t key, uint32_t index) {
-  if ((c.table_used + 1) * 2 > c.table.size()) {
-    std::vector<FrameCache::KeySlot> old(c.table.size() * 2);
-    old.swap(c.table);
-    for (const FrameCache::KeySlot& s : old) {
-      if (!s.index_plus1) continue;
-      size_t i = SlotOf(c, s.key);
-      while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
-      c.table[i] = s;
-    }
-  }
+  if (KeysFull(c)) GrowKeys(c);  // (from AddNode never: it has made the room already, port 421)
   size_t i = SlotOf(c, key);
   while (c.table[i].index_plus1) i = (i + 1) & (c.table.size() - 1);
   c.table[i].key = key;
@@ -758,7 +777,7 @@ bool EvictOne(FrameCache& c) {
     c.bytes -= n.cost;
     n.cost = 0;
     n.data.reset();
-    c.free_nodes.push_back(index);
+    c.free_nodes.push_back(index);  // (within the capacity AddNode reserved: no allocation, port 421)
     --c.live;
     ++c.evicted;
     return true;
@@ -768,7 +787,23 @@ bool EvictOne(FrameCache& c) {
 // blur-nx 1.0.2 (issue #9): the memory governor's cap below the cvar's (0: none); see SetXmaFrameCacheCeiling.
 std::atomic<size_t> g_frame_cache_ceiling{0};
 
+// Port 421: a refused allocation's line, at most 8 of them.
+void NodeRefused(const FrameCache& c, size_t need, const char* what) {
+  static std::atomic<uint32_t> refused{0};
+  if (refused.fetch_add(1, std::memory_order_relaxed) < 8)
+    REXAPU_WARN("XMA frame cache: the allocator refused {} ({} bytes of frame; {} nodes, {:.1f} MB cached): the frame "
+                "is not cached",
+                what, need, c.live, double(c.bytes) / double(1 << 20));
+}
+
 // A new node (room made first: EvictOne). Under the cache's lock.
+// Port 421 (2026-11-30; Theft4-NX's XMA frame cache fail-soft, its U30 commit 37bf5bcc): the cache is optional, so an
+// allocation refused here leaves the frame uncached (it was decoded; only its node is missing) instead of ending the
+// game: Theft4's console run ended on std::bad_alloc from the node's new[] on the XMA worker. Everything a new node
+// allocates is allocated before the cache changes: the node's bytes (new (std::nothrow)), a node at the end of the
+// deque, room in free_nodes for every node (so EvictOne's push_back never allocates), the key table's doubling (so
+// InsertKey's never does); a refusal takes the deque's new node back and returns with the cache as it was (the
+// nodes evicted for the room stay evicted). No key: only the out-of-memory path changes, the rest is as before.
 void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, uint32_t prev_size, const uint8_t* data,
              uint32_t size, const uint8_t* pcm, uint32_t pcm_bytes) {
   const size_t need = size_t(prev_size) + size + pcm_bytes;
@@ -782,13 +817,34 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   if (cost > limit) return;
   while (c.bytes + cost > limit && EvictOne(c)) {
   }
+  std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[need]);  // port 421
+  if (!bytes) [[unlikely]] {
+    NodeRefused(c, need, "the node's bytes");
+    return;
+  }
+  const bool append = c.free_nodes.empty();
+  int step = 0;  // what is being allocated: 0 the deque's node, 1 room in free_nodes, 2 the key table's doubling
+  try {
+    if (append) {
+      c.nodes.emplace_back();
+      step = 1;
+      if (c.free_nodes.capacity() < c.nodes.size())
+        c.free_nodes.reserve(std::max(c.nodes.size(), c.free_nodes.capacity() * 2));
+    }
+    step = 2;
+    if (KeysFull(c)) GrowKeys(c);
+  } catch (const std::bad_alloc&) {
+    if (append && step > 0) c.nodes.pop_back();  // (a default node, in no table and not in free_nodes)
+    static constexpr const char* kWhat[] = {"a new node", "room in the free list", "the key table's doubling"};
+    NodeRefused(c, need, kWhat[step]);
+    return;
+  }
   uint32_t index;
-  if (!c.free_nodes.empty()) {
+  if (!append) {
     index = c.free_nodes.back();
     c.free_nodes.pop_back();
   } else {
-    index = uint32_t(c.nodes.size());
-    c.nodes.emplace_back();
+    index = uint32_t(c.nodes.size() - 1);
   }
   FrameNode& n = c.nodes[index];
   n.key = key;
@@ -798,7 +854,7 @@ void AddNode(FrameCache& c, uint64_t key, uint64_t format, const uint8_t* prev, 
   n.pcm_bytes = pcm_bytes;
   n.cost = uint32_t(cost);
   n.referenced = 0;
-  n.data.reset(new uint8_t[need]);
+  n.data = std::move(bytes);
   std::memcpy(n.data.get(), prev, prev_size);
   std::memcpy(n.data.get() + prev_size, data, size);
   std::memcpy(n.data.get() + prev_size + size, pcm, pcm_bytes);
@@ -850,7 +906,8 @@ static std::string XmaFrameCacheReport() {
 // blur-nx (2026-11-13, cache v2): this frame as the context's previous one (the next frame's key; the catch-up's
 // packet): its bytes and FFmpeg's zero padding past them, as the decoder was given them (ProcessFrame's xma_frame_).
 void XmaContext::CacheKeepPrev(const uint8_t* data, uint32_t size, uint64_t hash) {
-  static_assert(sizeof(cache_prev_packet_) >= sizeof(xma_frame_) + AV_INPUT_BUFFER_PADDING_SIZE);
+  static_assert(kXmaPacketPadding == AV_INPUT_BUFFER_PADDING_SIZE);
+  static_assert(sizeof(cache_prev_packet_) >= kXmaPacketMaxBytes + AV_INPUT_BUFFER_PADDING_SIZE);
   std::memcpy(cache_prev_packet_.data(), data, size);
   std::memset(cache_prev_packet_.data() + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
   cache_prev_size_ = size;
@@ -877,6 +934,8 @@ bool XmaContext::DecodeFrame(int prepared, int sample_rate, bool stereo) {
     }
     if (!DecodePacket(av_context_, av_packet_, av_frame_)) return false;
     ConvertFrame(reinterpret_cast<const uint8_t**>(&av_frame_->data), stereo, raw_frame_.data());
+    // pgr3-nx (2026-12-02): released as soon as its samples are copied (DecodePacket says why).
+    av_frame_unref(av_frame_);
     return true;
   };
   if (!on) return decode();
@@ -895,6 +954,7 @@ bool XmaContext::DecodeFrame(int prepared, int sample_rate, bool stereo) {
     }
     if (chain_context_ && chain_frame_ && DecodePacket(chain_context_, av_packet_, chain_frame_)) {
       ConvertFrame(reinterpret_cast<const uint8_t**>(&chain_frame_->data), stereo, chain_raw_.data());
+      av_frame_unref(chain_frame_);  // pgr3-nx (2026-12-02): as av_frame_ (DecodePacket)
       chain_ok = true;
     }
   }
@@ -961,6 +1021,7 @@ bool XmaContext::DecodeFrame(int prepared, int sample_rate, bool stereo) {
     av_packet_->data = cache_prev_packet_.data();
     av_packet_->size = int(cache_prev_size_);
     const bool ok = OpenCodec() && DecodePacket(av_context_, av_packet_, av_frame_);
+    av_frame_unref(av_frame_);  // pgr3-nx (2026-12-02): its output is discarded (DecodePacket)
     av_packet_->data = data;
     av_packet_->size = size;
     cache_behind_ = false;
@@ -1624,7 +1685,9 @@ void XmaContext::StoreContextMerged(const XMA_CONTEXT_DATA& data,
                                     const XMA_CONTEXT_DATA& initial_data, uint8_t* context_ptr) {
   XMA_CONTEXT_DATA fresh(context_ptr);
 
-  fresh.loop_count = data.loop_count;
+  static const bool loop_count_guest_kept = REXCVAR_GET(xma_loop_count_guest_kept);  // port 613
+  if (!loop_count_guest_kept || data.loop_count != initial_data.loop_count)
+    fresh.loop_count = data.loop_count;
   fresh.output_buffer_write_offset = data.output_buffer_write_offset;
   if (initial_data.input_buffer_0_valid && !data.input_buffer_0_valid) {
     fresh.input_buffer_0_valid = 0;
@@ -1763,8 +1826,35 @@ void XmaContext::PreparePacket(uint32_t frame_size, uint32_t frame_padding) {
   xma_frame_[0] = ((frame_padding & 7) << 5) | ((padding_end & 7) << 2);
 }
 
+// pgr3-nx (2026-12-02, the XMA worker's crash: twice in about 55 console runs, at the race's first XMA sounds, a fault
+// in av_frame_unref inside avcodec_receive_frame, freeing the frame's side data). With AV_CODEC_FLAG2_SKIP_MANUAL
+// FFmpeg gives every decoded frame a SKIP_SAMPLES side data (decode.c), and the frame kept it, its buffer references and
+// its decode data until the context's next decode: small heap blocks alive for minutes in PGR3 (a few XMA frames a
+// minute), the race's load in between. Something wrote over them, and the next decode freed what it found. The callers
+// now release the frame right after its samples are copied, so no FFmpeg frame block outlives a decode, and here the
+// frame must be empty. One that is not was written by something else: it is logged (what was in it says what wrote it)
+// and left alone (not freed: its pointers are not FFmpeg's), and a fresh frame decodes. The decoded samples are the
+// same.
 bool XmaContext::DecodePacket(AVCodecContext* av_context, const AVPacket* av_packet,
-                              AVFrame* av_frame) {
+                              AVFrame*& av_frame) {
+  if (av_frame->buf[0] || av_frame->nb_side_data || av_frame->side_data || av_frame->extended_buf ||
+      av_frame->nb_extended_buf || av_frame->private_ref || av_frame->extended_data != av_frame->data) [[unlikely]] {
+    static std::atomic<uint32_t> logged{0};
+    if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+      const uint32_t* w = reinterpret_cast<const uint32_t*>(av_frame);
+      std::string words;
+      for (size_t i = 0; i < sizeof(AVFrame) / 4 && i < 128; ++i) words += fmt::format("{:08X} ", w[i]);
+      REXAPU_ERROR("XmaContext {}: its FFmpeg frame was written by something else between decodes (buf[0] {}, "
+                   "side data {} x{}, extended buf {} x{}, private ref {}, extended data {} for {}); a fresh frame "
+                   "decodes. Its words: {}",
+                   id(), fmt::ptr(av_frame->buf[0]), fmt::ptr(av_frame->side_data), av_frame->nb_side_data,
+                   fmt::ptr(av_frame->extended_buf), av_frame->nb_extended_buf, fmt::ptr(av_frame->private_ref),
+                   fmt::ptr(av_frame->extended_data), fmt::ptr(av_frame->data), words);
+    }
+    AVFrame* fresh = av_frame_alloc();
+    if (!fresh) return false;
+    av_frame = fresh;  // (the old one is left as it is)
+  }
   auto ret = avcodec_send_packet(av_context, av_packet);
   if (ret < 0) {
     char errbuf[AV_ERROR_MAX_STRING_SIZE];

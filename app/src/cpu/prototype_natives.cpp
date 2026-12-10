@@ -2271,3 +2271,22 @@ void MtJoin() {
 #endif
 }
 }  // namespace prototype::skin
+
+// ---------------------------------------------------------------------------------------------------------------------
+// prototype-nx (2026-12-10, r111; the user's crash of 11:26, out/switch_logs/user1210b): sub_8267D740 (Main XThread)
+// finds the current node ([obj + 5156]) in the 11-entry ring at 0x82C75D18 and takes its neighbours; when the node is
+// not in the ring the search ends at 11 and the "next" one is read past the ring's end (0x82C75D48: 0xFFC00000), then
+// used as an index of the 336-byte nodes at obj + 1456: a read of unmapped guest memory (0x539F9C88), the crash. The
+// 360's memory there was mapped (garbage, no crash). The patch in the generated code (renut_recomp.130.cpp, before the
+// lwzx of loc_8267DAA0's path; original in out/gen_backup_r111) takes the ring's first entry then, as the code does for
+// its last one.
+// ---------------------------------------------------------------------------------------------------------------------
+REXCVAR_DEFINE_BOOL(prototype_fix_8267D740, true, "Prototype/Fixes",
+                    "sub_8267D740: a node missing from its 11-entry ring takes the ring's first as its next instead of "
+                    "the word past the ring's end (the crash of 2026-12-10 11:26). false: the game's read")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+extern "C" bool prototype_fix_8267D740_on() {
+  static const bool on = REXCVAR_GET(prototype_fix_8267D740);
+  return on;
+}

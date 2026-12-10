@@ -441,7 +441,8 @@ std::vector<Setting> MakeSettings(const std::string& file) {
   // prototype-nx (2026-12-05, the user: LSFG with an option in Renut's menu to turn it off; colosia-nx's settings):
   // renut_engine/gpu/backend/lsfg_present.cpp, at once.
   add(T_LSFG, "prototype_lsfg_mode", false,
-      {C(Tr(C_LSFG_2X), "1", "1"), C(Tr(C_OFF), "0", "0")}, 0, Tr(H_LSFG));
+      {C("30 x2", "1", "1"), C("25 x2", "2", "2"), C("20 x2", "3", "3"), C(Tr(C_OFF), "0", "0")}, 3,
+      Tr(H_LSFG));  // r111: off by default; 25 x2 / 20 x2 (the user: "añade opcion 25 x 2 y 20x2 al framegen")
   // prototype-nx (2026-12-08, the user: "añade la calidad de lsfg"): the network (lsfg_present.cpp reads it each frame
   // and makes the generator anew; both caches are on the SD).
   add(T_LSFGQ, "prototype_lsfg_performance", false,

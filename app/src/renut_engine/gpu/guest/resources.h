@@ -5,7 +5,7 @@
  */
 #pragma once
 
-#include <cstddef>  // prototype-nx: offsetof
+#include <cstddef>  // port 415: offsetof
 #include <cstdint>
 #include <vector>  // port 196
 #include <memory>
@@ -38,6 +38,10 @@ struct GuestDeclarationTail {
 struct VertexDeclarationRecord {
   d3d::Shader x360;  // D3DVertexDeclaration header
   GuestDeclarationTail x360_tail;  // prototype-nx: right after the header, as the guest's object has it
+
+  // Base port 415 (Fable 2 NX: the guest's count at +24, elements at +52) is this port's x360_tail above (2026-11-28,
+  // the same fields, as XDK 2.0.7978's sub_82A73880 writes them): its own copy of the fields left out at the 2026-12-09
+  // sync, and renut_declaration_guest_fields with them.
 
   RecordKind kind = RecordKind::VertexDeclaration;
   u32 self_va = 0;
@@ -108,6 +112,9 @@ struct ShaderRecord {
     bool exports = false;
     bool bound_fetches = false;
     bool composite = false;  // banjo-nx (2026-10-23, batch 6): a pixel shader of the frame's final composite (CompositePs)
+    // ssasr-nx (2026-12-01): or of a composite SMAA alone follows (SmaaOnlyCompositePs, the menus'); 'composite' is set
+    // for these too (the draws the hooks follow stay off the fast paths), and only the gameplay ones scale the HUD.
+    bool smaa_only = false;
     bool skin_once = false;  // banjo-nx (2026-10-27): a vertex shader of banjo_deko3d_skin_once's (IsSkinOnceVs)
     bool known = false;
     bool has_literals = false;  // banjo-nx (2026-10-27): the cache entry's literalCount != 0 (known summaries)

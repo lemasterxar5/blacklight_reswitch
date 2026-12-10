@@ -16,6 +16,7 @@
 #include <chrono>
 #include <thread>
 
+#include <rex/kernel/xboxkrnl/io_hooks.h>  // base ports 394 / 549 (2026-12-09 sync)
 #include <rex/cvar.h>
 #include <rex/filesystem/device.h>
 #include <rex/filesystem/devices/host_path_device.h>
@@ -72,6 +73,13 @@ REXCVAR_DEFINE_BOOL(deadpool_ntopenfile_share_access, true, "Kernel",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 namespace rex::kernel::xboxkrnl {
+
+// Base port 549 (fnxf_xiii-2; taken at the 2026-12-09 sync for render/draw.cpp's renut_read_waits_exports): told of
+// every synchronous NtReadFile before it writes guest memory. Base gears-nx (port 394): told of every NtCreateFile path.
+std::atomic<BeforeReadHook> g_read_pre_observer{nullptr};
+std::atomic<BeforeOpenHook> g_before_open{nullptr};
+void SetBeforeOpenHook(BeforeOpenHook hook) { g_before_open.store(hook); }
+void SetBeforeReadHook(BeforeReadHook hook) { g_read_pre_observer.store(hook, std::memory_order_release); }
 using namespace rex::system;
 
 namespace {
@@ -489,6 +497,7 @@ u32 NtCreateFile_entry(mapped_u32 handle_out, u32 desired_access,
   if (!IsValidPath(target_path, false)) {
     return X_STATUS_OBJECT_NAME_INVALID;
   }
+  if (const BeforeOpenHook hook = g_before_open.load(std::memory_order_relaxed)) hook(target_path);
 
   if (object_attrs->root_directory != 0xFFFFFFFD &&  // ObDosDevices
       object_attrs->root_directory != 0) {
@@ -625,6 +634,8 @@ u32 NtReadFile_entry(u32 file_handle, u32 event_handle, mapped_void apc_routine_
       const uint64_t displacement =
           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : file->position();
       const uint64_t io_us_start = NowUs();
+      if (auto *pre = g_read_pre_observer.load(std::memory_order_acquire); pre && buffer_length)
+        pre(buffer.guest_address(), buffer_length);  // base port 549
       result = file->Read(buffer.guest_address(), buffer_length,
                           byte_offset_ptr ? static_cast<uint64_t>(*byte_offset_ptr) : -1,
                           &bytes_read, apc_context.guest_address());

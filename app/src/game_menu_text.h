@@ -90,7 +90,8 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "the Xbox 360. Changes at once.",
         "Frame generation (LSFG)",
         "One generated frame between each two real ones (lsfg's network, see LSFG quality): twice the frames on screen, "
-        "the game held at 30 real frames per second. Paused while this menu is open. Off: real frames only.",
+        "the game held at 30, 25 or 20 real frames per second (60, 50 or 40 on screen). Paused while this menu is open. "
+        "Off: real frames only.",
         "x2 (30 real)",
         "",
         "LSFG quality",
@@ -302,8 +303,8 @@ inline const char* const kMenuTextTable[kMenuLanguages][kMenuTextCount] = {
         "como en la Xbox 360. Cambia al momento.",
         "Generación de fotogramas (LSFG)",
         "Un fotograma generado entre cada dos reales (red de lsfg, ver Calidad de LSFG): el doble de fotogramas en "
-        "pantalla, el juego limitado a 30 fotogramas reales por segundo. Se pausa con este menú abierto. Desactivado: "
-        "solo fotogramas reales.",
+        "pantalla, el juego limitado a 30, 25 o 20 fotogramas reales por segundo (60, 50 o 40 en pantalla). Se pausa "
+        "con este menú abierto. Desactivado: solo fotogramas reales.",
         "x2 (30 reales)",
         "",
         "Calidad de LSFG",

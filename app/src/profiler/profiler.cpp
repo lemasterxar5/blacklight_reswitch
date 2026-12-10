@@ -36,7 +36,8 @@ REXCVAR_DEFINE_INT32(banjo_slow_frame_profile_ms, 0, "Nuts&Bolts/Profiler",
     "their own (0 = off).")
     .range(0, 1000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_INT32(banjo_stall_watch_seconds, 1, "Nuts&Bolts/Profiler",
+// prototype-nx (2026-12-10, r111, the user: "quites las mediciones innecesarias"): 0 by default (as the base).
+REXCVAR_DEFINE_INT32(banjo_stall_watch_seconds, 0, "Nuts&Bolts/Profiler",
     "[Switch] Stall watchdog: after this many seconds without a game frame, write what every thread is doing to "
     "logs/rex/banjo_profiler.log, and count frames over 100 ms (0 = off).")
     .range(0, 60)

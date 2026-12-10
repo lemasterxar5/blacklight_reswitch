@@ -66,6 +66,9 @@ REXCVAR_DEFINE_BOOL(prototype_game_interval, true, "Prototype/Performance",
                     "Pace the frames to the presentation interval the game asks for (1: 60 fps, 2: 30 fps), as the "
                     "console's vertical blank does, when frame_cap is Off");
 static std::atomic<int> g_game_interval_fps{0};
+// Base port 496's call from CreateDevice / Reset (renut_engine/gpu/d3d/hooks/device.cpp): its frame_cap "Game" is not
+// in this port (PrototypeNoteGameInterval below takes the game's interval at each Swap).
+void renutSetPresentationInterval(uint32_t) {}
 void PrototypeNoteGameInterval(uint32_t interval) {
   g_game_interval_fps.store(interval == 1 ? 60 : interval == 2 ? 30 : interval == 3 ? 20 : interval == 4 ? 15 : 0,
                             std::memory_order_relaxed);

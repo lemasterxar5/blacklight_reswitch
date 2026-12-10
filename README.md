@@ -22,9 +22,10 @@ recompiled, drawn natively with deko3d, with LSFG frame generation.</p>
 Blacklight ReSwitch includes **LSFG** (Lossless Scaling Frame Generation) on deko3d, through
 [lsfg-deko3d](app/thirdparty/lsfg-deko3d). The implementation follows [celosia nx](https://github.com/lemasterxar5/colosia-nx)'s.
 
-- **How it works:** it generates one frame between every two real ones. With the game capped at 30 real fps, the
-  screen shows 60.
-- **On by default:** it can be turned off, and switched between the *Performance* and *Quality* modes, in the
+- **How it works:** it generates one frame between every two real ones. Three modes: **30 x2** (30 real fps, 60 on
+  screen), **25 x2** (25 real, 50 on screen) and **20 x2** (20 real, 40 on screen). On the Switch's 60 Hz screen the
+  25 x2 and 20 x2 images last one or two refreshes, so their pace is a little less even than 30 x2's.
+- **Off by default** (since 1.2.0): turn it on, pick the mode and switch between *Performance* and *Quality* in the
   [in-game menu](#in-game-menu-renut-menu) (**L + R + −**).
 - **Shaders it needs:** LSFG needs a shader cache made from **your own copy of `Lossless.dll`** (Lossless Scaling),
   in `sdmc:/switch/prototype-nx/lsfg/Cache/`. It is not distributed here: the [installer](#installing-on-the-console)
@@ -33,11 +34,13 @@ Blacklight ReSwitch includes **LSFG** (Lossless Scaling Frame Generation) on dek
 ## Performance at stock clocks
 
 Measured on the console with the project's automated test: a scripted 6-minute play session, run twice. Both runs used
-the same build and the same settings. LSFG does not change these figures, which count real frames only.
+the same build and the same settings. LSFG does not change these figures, which count real frames only. The test plays
+the Day 18 prologue, the heaviest part of the game.
 
 | Conditions | Average fps | 1 % low |
 | --- | --- | --- |
-| Handheld mode, stock clocks (CPU 1020 MHz, GPU 460.8 MHz, RAM 1331 MHz), 50 % crowd density, 2x MSAA, dynamic resolution 540–720p | **24.7 – 24.9** | ~14 |
+| 1.2.0's base, handheld mode, stock clocks (CPU 1020 MHz, GPU 460.8 MHz, RAM 1331 MHz), 50 % crowd density, MSAA off, 720p, four runs | **26.7 – 27.5** | **18.3 – 19.0** |
+| 1.0.0, the same test with 2x MSAA and dynamic resolution 540–720p | 24.7 – 24.9 | ~14 |
 
 - **By scene, at stock clocks:** heavy scenes average about **23 fps**; in the open world the frame rate varies
   between **26 and 30 fps**.
@@ -85,7 +88,7 @@ dynamic resolution on, the 3D image goes lower while the GPU is busy and back up
 | Docked dynamic resolution | On: the 3D image on the TV goes between 720 and 1080 lines, lower while the GPU is busy. | Off |
 | Upscaling | How the 3D image is scaled to the screen when it is drawn below the screen's resolution. Bilinear: the cheapest, softer. Bicubic: sharper, a little more GPU work. | Bilinear |
 | Crowd and traffic density | Pedestrians and cars on screen, in percent of the game's own (100 %, 75 %, 50 %, 25 %). Fewer means less to draw and simulate and more frames per second; 100 % is as on the Xbox 360. Changes at once. | 50 % |
-| Frame generation (LSFG) | One generated frame between each two real ones: twice the frames on screen, the game held at 30 real fps. Paused while the menu is open. Off: real frames only. | x2 (30 real) |
+| Frame generation (LSFG) | One generated frame between each two real ones: twice the frames on screen. 30 x2: the game held at 30 real fps (60 on screen); 25 x2: 25 real (50 on screen); 20 x2: 20 real (40 on screen). Paused while the menu is open. Off: real frames only. | Off |
 | LSFG quality | The network that makes the generated frames. Performance: the light one, less GPU work. Quality: the full one, a cleaner picture in motion, more GPU work. | Performance |
 | Rumble | Controller vibration. | On |
 | SMAA | Edge smoothing applied to the 3D image after the game draws it, before the HUD (costs a little GPU time). | Off |
@@ -104,6 +107,22 @@ closes; the rest change at once.
 
 The [performance figures](#performance-at-stock-clocks) above were measured with 2x MSAA and handheld dynamic
 resolution on, not with these defaults.
+
+## What's new in 1.2.0
+
+- **Endless loading screen fixed:** with the CPU clock raised, a cinematic or a load could stay on the loading
+  screen forever (the render thread kept drawing the loading screen instead of answering the game thread). Option
+  `prototype_yield_fix_answer_first` (on).
+- **A crash in play fixed:** the game looked a camera node up in an 11-entry ring and, when it was missing, read the word
+  past the ring's end as a node number; on the Xbox 360 that read hit mapped memory, here it crashed. Option
+  `prototype_fix_8267D740` (on). The fix is a patch in the generated code (`sub_8267D740`), so a build from regenerated
+  code needs it applied again.
+- **No more stops to compile shaders in play:** the release's shader cache now holds the generic variants too (13,121
+  in all), so draws no longer wait for a shader compile (in 1.0.0, up to 12 s of such stops in a session).
+- **Renut base 662** and a new PGO profile: the render thread does the same work in less time (about 0.7 ms a frame).
+- **LSFG:** off by default; new 25 x2 and 20 x2 modes.
+- **Less measuring:** the renderer's periodic report (`prototype_report_seconds`, now 0 = off) and the stall watchdog
+  (`banjo_stall_watch_seconds`, now 0) are off by default; the per-draw counts only that report read are not kept.
 
 ## Building
 

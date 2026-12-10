@@ -62,6 +62,15 @@ REXCVAR_DEFINE_BOOL(prototype_yield_fix_coroutine_draw, true, "Prototype/Fixes",
                     "With prototype_yield_fix_faithful: in coroutine mode main's yield still draws when CS obj[176] is "
                     "free (try-enter), and returns without drawing while it is held. false: never draws there (r105)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// prototype-nx (2026-12-10, r111; the endless loading screen: run276/277 and the user's 10:44 session, Main XThread parked
+// in sub_829AA448 -> sub_8226D038 on main's reply while main drew the loading screen here ~30 times a second and never
+// got back to its loop to answer): with a thread parked on main's reply, the coroutine-mode yield returns without
+// drawing, as the 360's code does, so main's loop answers it. With nobody parked it still draws (r106's picture).
+REXCVAR_DEFINE_BOOL(prototype_yield_fix_answer_first, true, "Prototype/Fixes",
+                    "With prototype_yield_fix_coroutine_draw: when a thread waits on main's reply, main's coroutine-mode "
+                    "yield returns without drawing so its loop answers first (the endless loading screen of 12-10). "
+                    "false: it draws whenever CS obj[176] is free (r106-r110)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(prototype_yield_fix_serve, true, "Prototype/Fixes",
                     "With prototype_yield_fix: while main waits for CS obj[176] and a thread waits on main's reply, main "
                     "serves the queue's message 4 itself and keeps waiting for the section (false: it goes on without "
@@ -145,6 +154,7 @@ std::atomic<uint32_t> g_other_parked{0};
 std::atomic<uint32_t> g_served{0};
 std::atomic<uint32_t> g_coroutine_returns{0};
 std::atomic<uint32_t> g_coroutine_draws{0};
+std::atomic<uint32_t> g_answer_first{0};  // r111
 void StoreBe32(uint8_t* base, uint32_t va, uint32_t v) {
   v = __builtin_bswap32(v);
   std::memcpy(base + va, &v, 4);
@@ -213,7 +223,16 @@ REX_HOOK_RAW(sub_822EB9A8) {
   if (faithful && !ParallelMode(base)) {
     // Coroutine mode: drawn only with obj[176] free (r106, see prototype_yield_fix_coroutine_draw).
     static const bool draw = REXCVAR_GET(prototype_yield_fix_coroutine_draw);
+    static const bool answer_first = REXCVAR_GET(prototype_yield_fix_answer_first);
     const uint32_t cs = draw ? LoadBe32(base, obj + 176) : 0;
+    if (cs && answer_first && SomeoneParkedOnMain(base)) {
+      const uint32_t n = g_answer_first.fetch_add(1) + 1;
+      if (n <= 4 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[prototype_yield_fix] coroutine mode: a thread waits on main's reply, main's yield returns without "
+                    "drawing so its loop answers (#{})", n);
+      ctx.lr = lr;
+      return;
+    }
     if (cs) {
       CallCs(__imp__RtlTryEnterCriticalSection, ctx, base, cs);
       if (ctx.r3.u32) {
