@@ -1,6 +1,6 @@
 {
   "comment": "Builds of Blacklight ReSwitch, by the SHA-256 of the Xbox 360 default.xex they were recompiled from. The files are assets of a release of lemasterxar5/blacklight_reswitch, copied into release/ by the deploy workflow.",
-  "release_tag": "1.0.0",
+  "release_tag": "1.2.0",
   "required": [
     "00art.rcf",
     "00audio.rcf",
@@ -46,21 +46,21 @@
       "nro": {
         "file": "renut.nro",
         "target": "renut.nro",
-        "sha256": "9a1469a798602a4f69029d1e3616fc6869f263a289126e9c9a71a78659933686",
-        "size": 95209675
+        "sha256": "a996e47dce76fa0429d81de061a01401521fe7ca8f5fddcaaaf42b2a628f42c5",
+        "size": 99121355
       },
       "shaders": [
         {
           "file": "deko3d_shaders.bin",
           "target": "deko3d_shaders.bin",
-          "sha256": "336b1e001322cc0ea888395d26e430d0cd8a3e21dd0d475f3548774f958f6efe",
-          "size": 61492244
+          "sha256": "c66245336bdaf9b3727adfc7c1fdc8ad3a843aef49c9eeac18af766036c489b4",
+          "size": 85940772
         },
         {
           "file": "deko3d_shaders.bin.idx",
           "target": "deko3d_shaders.bin.idx",
-          "sha256": "21841a7babcdbb80a8c16c6d1644f8c4a62e0e9a79a48bc700a7d28799a63653",
-          "size": 156064
+          "sha256": "56069cd6a85425ec4bf42648e22ae108cc84c8ac14e1bf979d8a220a435fa75c",
+          "size": 210016
         }
       ]
     }
