@@ -123,6 +123,13 @@ REXCVAR_DEFINE_INT32(input_switch_disconnect_grace_ms, 1000, "Input",
 // ilomilo-nx (2026-11-25, the user's console: in ilomilo's multiplayer player 1's controller was "not signed in", player
 // 2's could start it): by connection order, a controller that connected or woke after another was a later player than
 // its lights say, and only player 1 has the profile.
+// prototype-nx (2026-12-11, the scripted console runs: "el script no hace nada en el juego"): in handheld mode the
+// console's Joy-Cons are player 1 and sys-botbase's virtual controller (No1) player 2, which the game ignores once it
+// loads the save straight from the boot. For the test tomls only: the handheld does not claim player 1, so No1 is.
+REXCVAR_DEFINE_BOOL(input_switch_handheld_last, false, "Input",
+                    "Test runs: the handheld does not claim player 1 (input_switch_player_numbers), so the controller "
+                    "numbered No1 (a remote-control virtual controller) is player 1")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(input_switch_player_numbers, true, "Input",
                     "The Switch's controllers are the players the Switch numbers them (the handheld and No1 player 1, "
                     "No2 player 2, ...: the number on the controller's lights, which the controller applet changes), "
@@ -1154,7 +1161,8 @@ void SwitchInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
     info.synthetic = false;
     // ilomilo-nx (2026-11-25): the Switch's own player number (the handheld and No1 player 1, NoN player N), which
     // InputSystem makes the guest user (input_switch_player_numbers).
-    if (REXCVAR_GET(input_switch_player_numbers)) info.player_number = i == 0 ? 0u : uint32_t(i - 1);
+    if (REXCVAR_GET(input_switch_player_numbers) && !(i == 0 && REXCVAR_GET(input_switch_handheld_last)))
+      info.player_number = i == 0 ? 0u : uint32_t(i - 1);
     out.push_back(std::move(info));
   }
 }

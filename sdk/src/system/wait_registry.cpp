@@ -40,7 +40,7 @@ struct Signal {
   std::atomic<uint32_t> resets{0};
   std::atomic<uint64_t> last_set_ns{0};
   std::atomic<uint64_t> last_reset_ns{0};
-  std::atomic<uint32_t> last_set_lr{0};      // prototype-nx (2026-11-28): the guest LR of the last set / release
+  std::atomic<uint32_t> last_set_lr{0};      // Port 678 (prototype-nx, 2026-11-28): the guest LR of the last set / release
   std::atomic<uint32_t> last_set_thread{0};  // and its host thread (Switch: libnx's handle)
 };
 Signal g_signals[kSignals];

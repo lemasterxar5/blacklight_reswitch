@@ -33,6 +33,19 @@ REXCVAR_DEFINE_INT32(renut_record_heap_mb, 64, "Renut",
     .range(1, 64)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
+// Port 679 (prototype-nx, 2026-11-28; off): a game whose own memory setup takes all the free guest physical memory but a
+// few MiB before CreateDevice (a port's XMem pool: "Reserving 4194304 bytes of guest physical memory failed") leaves the
+// renderer's own physical blocks (the device block, the ring sink and data, the vertices scratch: about 9 MiB, never
+// freed) nothing to find. With this key the record heap and that many MiB are reserved before the game starts, and
+// AllocPhysicalBlock serves from the second when the physical heap has no room.
+REXCVAR_DEFINE_INT32(renut_early_physical_mb, 0, "Renut",
+                     "Port 679 (prototype-nx; off): MiB of guest physical memory reserved for the renderer's own "
+                     "blocks (and the record heap taken then too) before the game starts, for a game whose memory "
+                     "setup takes all the free physical memory (a port's value was 10). 0: nothing is reserved early, "
+                     "as before")
+    .range(0, 64)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
 namespace renut::gpu::records {
 
 namespace {
@@ -119,17 +132,16 @@ int Fast(u32 guest_va) {
   return 0;
 }
 
-// prototype-nx (2026-11-28): blocks reserved before the game starts, for the renderer's own physical blocks (the
-// device block, the ring sink and data, the vertices scratch: about 9 MiB, never freed). Prototype's XMem setup takes
-// all the free physical memory but 1.5 MiB before CreateDevice, so those found nothing ("Reserving 4194304 bytes of
-// guest physical memory failed", renut3). Handed out in order, 64 KiB aligned, when the heap has no room.
+// Port 679: the blocks reserved before the game starts, handed out in order, 64 KiB aligned, when the heap has none.
 std::mutex g_early_mutex;
 u32 g_early_base = 0, g_early_size = 0, g_early_used = 0;
 
 u32 TakeEarlyBlock(u32 size) {
   std::lock_guard lock(g_early_mutex);
+  if (!g_early_base || size == 0 || size > g_early_size)
+    return 0;
   const u32 aligned = (size + 0xFFFFu) & ~0xFFFFu;
-  if (!g_early_base || aligned > g_early_size - g_early_used)
+  if (aligned < size || aligned > g_early_size - g_early_used)  // wrapped (size near 4 GiB), or no room
     return 0;
   const u32 va = g_early_base + g_early_used;
   g_early_used += aligned;
@@ -151,7 +163,7 @@ u32 AllocPhysicalBlock(u32 size, bool quiet) {
                    rex::memory::kMemoryAllocationReserve | rex::memory::kMemoryAllocationCommit,
                    rex::memory::kMemoryProtectRead | rex::memory::kMemoryProtectWrite, true,
                    &guest_va)) {
-    if (const u32 early = TakeEarlyBlock(size))
+    if (const u32 early = TakeEarlyBlock(size))  // port 679
       return early;
     if (!quiet)
       RGPU_ERROR("Reserving {} bytes of guest physical memory failed", size);
@@ -167,6 +179,16 @@ bool ReserveEarlyBlocks(u32 size) {
   std::lock_guard lock(g_early_mutex);
   g_early_base = va, g_early_size = size, g_early_used = 0;
   return true;
+}
+
+void PrepareBeforeGame() {
+  const u32 mb = u32(REXCVAR_GET(renut_early_physical_mb));
+  if (mb == 0)
+    return;  // the key is off: nothing happens before the game starts
+  if (!Init())
+    RGPU_ERROR("Renut's record heap could not be reserved before the game (renut_early_physical_mb)");
+  if (!ReserveEarlyBlocks(mb << 20))
+    RGPU_ERROR("Renut's {} MiB of physical blocks could not be reserved before the game", mb);
 }
 
 bool Init() {

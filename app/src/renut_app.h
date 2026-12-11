@@ -79,6 +79,8 @@ void RexSwitchApmApply(void);
 }
 #endif
 
+namespace renut { void RegisterBranchThunks(); }  // port 688: src/renut_branch_thunks.cpp
+
 extern "C" const char* RexAppBuildStamp(void);  // port 193 (TFU-nx's): src/build_stamp.cpp
 
 namespace prototype { void RegisterBranchThunks(); }  // prototype-nx (prototype_thunks.cpp)

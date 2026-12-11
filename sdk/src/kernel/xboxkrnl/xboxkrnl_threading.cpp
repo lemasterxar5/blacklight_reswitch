@@ -497,12 +497,12 @@ void KeInitializeEvent_entry(ppc_ptr_t<X_KEVENT> event_ptr, u32 event_type, u32 
   }
 }
 
-// prototype-nx (2026-12-06, the goal of 30 fps at 50 % crowd: the draw thread waits ~17 ms a frame on other threads):
-// a census of the guest's blocking waits and of who signals what. Every 10 s: the waits by thread, caller (two return
+// Port 678 (prototype-nx, 2026-12-06, the goal of 30 fps at 50 % crowd: the draw thread waits ~17 ms a frame on other
+// threads): a census of the guest's blocking waits and of who signals what. Every 10 s: the waits by thread, caller (two return
 // addresses up the guest stack) and object, with their time, and for the objects waited on longest, the threads and
 // callers that signalled them. Diagnostic only: the waits and signals run as before.
-REXCVAR_DEFINE_BOOL(prototype_kernel_wait_census, false, "Prototype/Diagnostics",
-                    "Log every 10 s the guest's blocking waits (thread, caller, object, time) and who signals those "
+REXCVAR_DEFINE_BOOL(prototype_kernel_wait_census, false, "Threading",
+                    "Port 678 (prototype-nx; diagnostic, off): log every 10 s the guest's blocking waits (thread, caller, object, time) and who signals those "
                     "objects")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 namespace wait_census {
@@ -546,7 +546,7 @@ void Callers(uint32_t &lr1, uint32_t &lr2, uint32_t &tid, std::string *name) {
   // stack's top, an unmapped page above it).
   const uint32_t lo = uint32_t(ctx->r1.u32), hi = thread->guest_stack_top();
   const auto read = [&](uint32_t va) -> uint32_t {
-    if (va < lo || hi == 0 || va + 4 > hi)
+    if (va < lo || hi == 0 || va > hi || hi - va < 4)  // (no va + 4: it wraps near 4 GiB)
       return 0;
     return rex::byte_swap(*reinterpret_cast<const uint32_t *>(mem->TranslateVirtual(va)));
   };
@@ -998,8 +998,19 @@ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason, uint32_
   return result;
 }
 
+// Port 734: see threading.h.
+namespace {
+std::atomic<GuestWaitObserver> g_guest_wait_observer{nullptr};
+}  // namespace
+
+void SetGuestWaitObserver(GuestWaitObserver observer) {
+  g_guest_wait_observer.store(observer, std::memory_order_release);
+}
+
 u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 processor_mode,
                                 u32 alertable, mapped_u64 timeout_ptr) {
+  if (const GuestWaitObserver observer = g_guest_wait_observer.load(std::memory_order_relaxed)) [[unlikely]]
+    observer(object_ptr.guest_address());  // port 734
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   // REXKRNL_IMPORT_TRACE("KeWaitForSingleObject", "obj={:#x} reason={} mode={} alertable={}
   // timeout={}",
@@ -1013,13 +1024,14 @@ u32 KeWaitForSingleObject_entry(mapped_void object_ptr, u32 wait_reason, u32 pro
 }
 
 REXCVAR_DEFINE_BOOL(prototype_poll_keeps_draw_run, true, "Threading",
-                    "prototype-nx: a zero-timeout NtWaitForSingleObjectEx that takes its object leaves the thread's "
+                    "Port 673 (prototype-nx, 2026-12-04; the draws and their order are the same, only when a run is "
+                    "handed on moves): a zero-timeout NtWaitForSingleObjectEx that takes its object leaves the thread's "
                     "open draw run open (published only when the poll times out); false: published before every wait")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertable,
                                   mapped_u64 timeout_ptr) {
-  // prototype-nx (2026-12-04, run49: the job pump polls its semaphore with a zero timeout ~10,900 times a second on
+  // Port 673 (prototype-nx, 2026-12-04, run49: the job pump polls its semaphore with a zero timeout ~10,900 times a second on
   // main, and each poll published main's open draw run, cutting the runs of 6 short): a poll that takes its object
   // never blocks, so the run stays open; a poll that times out publishes it before it returns (the thread may spin on
   // it). The draws and their order are the same; only when a run is handed on moves.
@@ -1048,6 +1060,8 @@ u32 NtWaitForSingleObjectEx_entry(u32 object_handle, u32 wait_mode, u32 alertabl
     }
   } else {
     result = X_STATUS_INVALID_HANDLE;
+    if (poll)
+      rex::kernel::RunGuestBlockHook();  // port 673: a poll that took nothing publishes the run, as before
   }
 
   return result;
@@ -1061,6 +1075,10 @@ u32 KeWaitForMultipleObjects_entry(u32 count, mapped_u32 objects_ptr, u32 wait_t
                                    mapped_u64 timeout_ptr, mapped_void wait_block_array_ptr) {
   rex::kernel::RunGuestBlockHook();  // ssasr-nx (the thread batch F3): a held draw run published first
   assert_true(wait_type <= 1);
+  if (const GuestWaitObserver observer = g_guest_wait_observer.load(std::memory_order_relaxed)) [[unlikely]] {
+    for (uint32_t n = 0; n < count && n < 64; n++)  // port 734 (64: the 360's MAXIMUM_WAIT_OBJECTS)
+      observer(uint32_t(objects_ptr[n]));
+  }
 
   // port 59 (2026-11-10, from LostOdysseyRecomp 299ac550): no heap allocation per call: up to 64 objects
   // (the 360's MAXIMUM_WAIT_OBJECTS) on the stack, more on the heap as before (newlib's malloc has one lock

@@ -133,6 +133,7 @@ system::AchievementManager& ReXApp::achievements() const {
 // prototype-nx (2026-11-28): the start's stages in boot.txt beside the NRO (windowed_app_main_switch.cpp RexBootMark).
 #if REX_PLATFORM_SWITCH
 extern "C" void RexBootMark(const char* stage);
+extern "C" void RexBootMarksDecideNow(void);  // windowed_app_main_switch.cpp: writes or drops the marks kept so far, by renut_boot_marks
 #define REX_BOOT_MARK(s) RexBootMark(s)
 #else
 #define REX_BOOT_MARK(s) ((void)0)
@@ -227,6 +228,26 @@ bool ReXApp::SetupEnvironment() {
     rex::cvar::LoadConfigString(built_in, "built-in defaults");
   if (std::filesystem::exists(config_path_))
     rex::cvar::LoadConfig(config_path_);
+#if REX_PLATFORM_SWITCH
+  RexBootMarksDecideNow();  // port 682: the key as the toml sets it (main ran before the toml was loaded)
+#endif
+  // Port 565 (fnv-nx; config_toml_data_roots): a data root the config changed (only then: the command line's, or what
+  // OnConfigurePaths made of it, stays otherwise) replaces the one taken above.
+  std::string toml_roots_said;
+  if (false) {  // prototype-nx (2026-12-11): base port 565's key config_toml_data_roots is not in this port: off
+    const std::string game_after = REXCVAR_GET(game_data_root);
+    if (!game_after.empty() && game_after != game_data_cvar) {
+      game_data_root_ = game_after;
+      resolved_defaults_.game_data_root = game_data_root_;
+      toml_roots_said += " game_data_root=" + game_after;
+    }
+    const std::string update_after = REXCVAR_GET(update_data_root);
+    if (!update_after.empty() && update_after != update_data_cvar) {
+      update_data_root_ = update_after;
+      resolved_defaults_.update_data_root = update_data_root_;
+      toml_roots_said += " update_data_root=" + update_after;
+    }
+  }
   OnPostConfig();
 #if REX_PLATFORM_SWITCH
   // banjo-nx (2026-10-27): the four-core mode's keys as the toml sets them (main read them before the toml was loaded:

@@ -26,6 +26,7 @@
 #include <rex/logging.h>
 #include <rex/ppc.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
 
 #include <atomic>
@@ -66,6 +67,16 @@ REXCVAR_DEFINE_BOOL(prototype_yield_fix_coroutine_draw, true, "Prototype/Fixes",
 // in sub_829AA448 -> sub_8226D038 on main's reply while main drew the loading screen here ~30 times a second and never
 // got back to its loop to answer): with a thread parked on main's reply, the coroutine-mode yield returns without
 // drawing, as the 360's code does, so main's loop answers it. With nobody parked it still draws (r106's picture).
+// prototype-nx (2026-12-11, r112's scripted run280 at stock clocks, the same endless loading as 12-10's run276/277: the
+// loader stopped after the audio banks, the loading screen kept coming at 30 fps): in parallel mode the section was free
+// almost every frame, so main drew the loading screen at each yield and answered the queue only when the section was
+// held (9 "served message 4" in 6 minutes) while Main XThread waited on its reply. Now, with a thread parked on main's
+// reply, main answers first: message 4 served here and then the usual draw; another message (not a frame hand-off,
+// 1 or 2) and main returns to its walk without drawing, so its loop answers it.
+REXCVAR_DEFINE_BOOL(prototype_yield_fix_answer_parallel, false, "Prototype/Fixes",
+                    "Parallel mode: with a thread waiting on main's reply, main's yield serves message 4 before drawing, "
+                    "and returns without drawing for any other message but 1 / 2 (its loop answers it). false: as r111")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(prototype_yield_fix_answer_first, true, "Prototype/Fixes",
                     "With prototype_yield_fix_coroutine_draw: when a thread waits on main's reply, main's coroutine-mode "
                     "yield returns without drawing so its loop answers first (the endless loading screen of 12-10). "
@@ -155,6 +166,7 @@ std::atomic<uint32_t> g_served{0};
 std::atomic<uint32_t> g_coroutine_returns{0};
 std::atomic<uint32_t> g_coroutine_draws{0};
 std::atomic<uint32_t> g_answer_first{0};  // r111
+std::atomic<uint32_t> g_answer_parallel_served{0}, g_answer_parallel_returns{0};  // r112
 void StoreBe32(uint8_t* base, uint32_t va, uint32_t v) {
   v = __builtin_bswap32(v);
   std::memcpy(base + va, &v, 4);
@@ -261,6 +273,24 @@ REX_HOOK_RAW(sub_822EB9A8) {
   }
   const uint32_t b = LoadBe32(base, obj + 180);
   CallCs(__imp__RtlLeaveCriticalSection, ctx, base, b);
+  static const bool answer_parallel = REXCVAR_GET(prototype_yield_fix_answer_parallel);
+  if (answer_parallel && SomeoneParkedOnMain(base)) {
+    const int head = ServeHead(ctx, base);
+    if (head == 4) {
+      const uint32_t n = g_answer_parallel_served.fetch_add(1) + 1;
+      if (n <= 4 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[prototype_yield_fix] parallel mode: a thread waited on main's reply, message 4 served before the "
+                    "draw (#{})", n);
+    } else if (head >= 0 && head != 1 && head != 2) {
+      CallCs(__imp__RtlEnterCriticalSection, ctx, base, b);
+      const uint32_t n = g_answer_parallel_returns.fetch_add(1) + 1;
+      if (n <= 4 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[prototype_yield_fix] parallel mode: a thread waits on main's reply (message {}), main's yield "
+                    "returns without drawing so its loop answers (#{})", head, n);
+      ctx.lr = lr;
+      return;
+    }
+  }
   uint32_t parked_looks = 0, other_looks = 0, waited_looks = 0;
   std::chrono::steady_clock::time_point parked_since{};
   for (uint32_t spins = 0;; spins++) {
@@ -403,3 +433,193 @@ REX_HOOK_RAW(sub_8226D648) {
   __imp__sub_822E88A0(ctx, base);
   ctx.lr = lr;
 }
+
+// prototype-nx (2026-12-11, r113) - the endless loading screen (r112 at stock clocks: run280, run284, run289 and two of
+// the user's loads; r110 at 1428 MHz on 12-10).
+//
+// THE GAME
+//   The engine's stream requests: the file thread (sub_82AEB6F8) hands a request to a stream (sub_82AE5E88: under the
+//   stream's lock at +12, [+112] = 1 "pending", [+116] = the request, then it wakes the stream's servicer) and waits on
+//   its semaphore +248. The servicer, sub_82AE6210, under the lock: [+112] == 1 and [+121] == 0 ("not busy") -> [+121] = 1,
+//   lock left, the request run, then sub_82AE5DC0 (under the lock [+112] = [+116] = 0, lock left, the file thread woken
+//   through sub_82AEB588) and only THEN, with no lock, [+121] = 0.
+//   Between the wake and that store the file thread hands the next request over and wakes the servicer, which finds the
+//   stream still "busy" and goes back to sleep: the request is never run, the file thread waits forever, the loader stops
+//   right after the audio banks and the loading screen keeps coming (the 360 never ran the woken thread inside those few
+//   instructions; LTO + PGO, or a faster CPU, does).
+//
+// THE FIX
+//   Called from sub_82AE6210 (return address 0x82AE63B8), sub_82AE5DC0 clears [+121] together with [+112] and [+116],
+//   under the same lock and before it wakes the file thread. [+112] is cleared in the same section, so no servicer can
+//   start the same request twice. Off with prototype_fix_stream_busy = false.
+REXCVAR_DEFINE_BOOL(prototype_fix_stream_busy, true, "Prototype/Fixes",
+                    "Stream requests: clear the stream's busy byte inside its lock before waking the file thread (the "
+                    "endless loading screen of 12-10 / 12-11). false: as the game (the busy byte cleared after the wake)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+extern "C" bool prototype_fix_stream_busy_on() {
+  static const bool on = REXCVAR_GET(prototype_fix_stream_busy);
+  return on;
+}
+REX_EXTERN(__imp__sub_82AE5DC0);
+REX_EXTERN(__imp__sub_82AEB588);
+namespace {
+std::atomic<uint32_t> g_stream_busy_fixed{0};
+void CallVirtualAt(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t slot) {
+  const uint32_t fn = LoadBe32(base, LoadBe32(base, obj) + slot);
+  ctx.r3.u64 = obj;
+  rex::runtime::ResolveIndirectFunction(fn)(ctx, base);
+}
+}  // namespace
+// The end of a request run by sub_82AE6210 (its recompiled code reaches it through the hook below, its hot copy
+// app/generated/hot/n_82AE6210.h directly).
+void prototype_stream_done(PPCContext& ctx, uint8_t* base) {
+  const uint32_t lr = uint32_t(ctx.lr);
+  if (!prototype_fix_stream_busy_on() || lr != 0x82AE63B8) {
+    static std::atomic<uint32_t> other{0};
+    if (other.fetch_add(1) == 0)
+      REXLOG_INFO("[prototype_fix_stream_busy] a request ended by another path (lr {:08X}): as the game (#1)", lr);
+    __imp__sub_82AE5DC0(ctx, base);
+    return;
+  }
+  const uint32_t stream = ctx.r3.u32, result = ctx.r4.u32;
+  const uint32_t lock = stream + 12;
+  CallVirtualAt(ctx, base, lock, 0);  // the stream's lock
+  base[stream + 112] = 0;
+  StoreBe32(base, stream + 116, 0);
+  base[stream + 121] = 0;  // the game clears it after the wake (sub_82AE6210 at 0x82AE63B8)
+  CallVirtualAt(ctx, base, lock, 4);  // left
+  const uint32_t n = g_stream_busy_fixed.fetch_add(1) + 1;
+  if (n == 1)
+    REXLOG_INFO("[prototype_fix_stream_busy] stream requests: busy byte cleared inside the lock before the wake (#1)");
+  ctx.r3.u64 = LoadBe32(base, stream + 212);
+  ctx.r4.u64 = result;
+  ctx.lr = 0x82AE5E18;
+  __imp__sub_82AEB588(ctx, base);
+  ctx.lr = lr;
+}
+REX_HOOK_RAW(sub_82AE5DC0) { prototype_stream_done(ctx, base); }
+
+// prototype-nx (2026-12-11, r114) - the frozen picture (the user's session 16:36:50, r113b; stall dumps in
+// out/switch_logs/user1637).
+//
+// THE GAME
+//   Main XThread found a resource not ready, posted message 4 to main's queue (sub_822E9760 -> sub_8226D038) and parked
+//   until main answers. main took the message in its loop (sub_8226DD70 -> sub_822E9A40 -> sub_822BE0D0 ->
+//   sub_8265F6D8 -> sub_827E35D0) and blocked entering CS 0x82DC99D0 (the lock guard sub_8226D658's section), held by a
+//   thread that cannot let it go until main answers: no frame came again, the audio kept going.
+//
+// THE FIX
+//   main's contended enters do not block on the full waiter: main polls the section (try-take, 50 us sleeps for 2 ms,
+//   then 500 us) and, when the section's owner is parked waiting on main's reply (its record in main's queue), the owner
+//   cannot run again until main answers, as in the game's coroutine mode (one of the two at a time): main borrows the
+//   section (owner and recursion kept, main the owner, the lock count one deeper as a nested enter) and, at main's last
+//   leave, gives it back to the owner as it was, with no wake. One log line names the owner each time (powers of two).
+//   Other threads: unchanged. Off with prototype_fix_cs_borrow = false.
+REXCVAR_DEFINE_BOOL(prototype_fix_cs_borrow, true, "Prototype/Fixes",
+                    "main's contended critical section enters poll instead of blocking, and borrow the section when "
+                    "its owner is parked waiting on main's reply (the frozen picture of 2026-12-11: CS 0x82DC99D0)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+extern "C" {
+extern bool (*g_rex_critsec_before_block)(void* cs, uint32_t cur_thread);
+extern bool (*g_rex_critsec_lent_leave)(void* cs);
+extern volatile unsigned char g_rex_critsec_lent;
+}
+
+namespace {
+// The 360's X_RTL_CRITICAL_SECTION: +0x10 lock count (host order, -1 free), +0x14 recursion (BE), +0x18 owner (BE).
+struct Lent {
+  void* cs = nullptr;
+  uint32_t borrower = 0, owner = 0, recursion = 0;
+};
+Lent g_lent[4];  // main's only: one thread touches it
+std::atomic<uint32_t> g_borrows{0}, g_main_polls{0};
+
+uint32_t HostBe32(const void* p) {
+  uint32_t v;
+  std::memcpy(&v, p, 4);
+  return __builtin_bswap32(v);
+}
+void HostStoreBe32(void* p, uint32_t v) {
+  v = __builtin_bswap32(v);
+  std::memcpy(p, &v, 4);
+}
+
+bool MainBeforeBlock(void* cs, uint32_t cur_thread) {
+  if (!t_queue_consumer) return false;
+  static const bool on = REXCVAR_GET(prototype_fix_cs_borrow);
+  if (!on) return false;
+  auto* ks = rex::system::kernel_state();
+  if (!ks) return false;
+  uint8_t* base = ks->memory()->virtual_membase();
+  const uint32_t va = uint32_t(static_cast<uint8_t*>(cs) - base);
+  auto* bytes = static_cast<uint8_t*>(cs);
+  auto* lock_count = reinterpret_cast<int32_t*>(bytes + 0x10);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (uint32_t look = 0;; look++) {
+    int32_t expected = -1;
+    if (__atomic_load_n(lock_count, __ATOMIC_ACQUIRE) == -1 &&
+        __atomic_compare_exchange_n(lock_count, &expected, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+      HostStoreBe32(bytes + 0x18, cur_thread);
+      HostStoreBe32(bytes + 0x14, 1);
+      return true;
+    }
+    if (look % 4 == 0 && WhoIsParkedOnMain(base, va) == Parked::kOwner) {
+      Lent* slot = nullptr;
+      for (Lent& l : g_lent)
+        if (!l.cs) {
+          slot = &l;
+          break;
+        }
+      if (!slot) break;  // four lent already (never seen): the full waiter, as before
+      slot->cs = cs;
+      slot->borrower = cur_thread;
+      slot->owner = HostBe32(bytes + 0x18);
+      slot->recursion = HostBe32(bytes + 0x14);
+      __atomic_add_fetch(lock_count, 1, __ATOMIC_ACQ_REL);
+      HostStoreBe32(bytes + 0x18, cur_thread);
+      HostStoreBe32(bytes + 0x14, 1);
+      g_rex_critsec_lent = 1;
+      const uint32_t n = g_borrows.fetch_add(1) + 1;
+      if (n <= 8 || (n & (n - 1)) == 0)
+        REXLOG_INFO("[prototype_fix_cs_borrow] main borrowed CS {:08X} from its owner KTHREAD {:08X} (recursion {}), "
+                    "parked on main's reply, after {:.1f} ms (#{})",
+                    va, slot->owner, slot->recursion,
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), n);
+      return true;
+    }
+    if (look == 0) {
+      const uint32_t n = g_main_polls.fetch_add(1) + 1;
+      if (n == 1)
+        REXLOG_INFO("[prototype_fix_cs_borrow] main's contended enters poll (first: CS {:08X})", va);
+    }
+    std::this_thread::sleep_for(std::chrono::microseconds(look < 40 ? 50 : 500));
+  }
+  return false;
+}
+
+bool MainLentLeave(void* cs) {
+  if (!t_queue_consumer) return false;  // main's leaves only (the owner's own leave never gives back)
+  for (Lent& l : g_lent) {
+    if (l.cs != cs) continue;
+    auto* bytes = static_cast<uint8_t*>(cs);
+    if (HostBe32(bytes + 0x18) != l.borrower) return false;
+    HostStoreBe32(bytes + 0x14, l.recursion);
+    HostStoreBe32(bytes + 0x18, l.owner);
+    __atomic_sub_fetch(reinterpret_cast<int32_t*>(bytes + 0x10), 1, __ATOMIC_ACQ_REL);
+    l = Lent{};
+    bool any = false;
+    for (const Lent& o : g_lent) any |= o.cs != nullptr;
+    if (!any) g_rex_critsec_lent = 0;
+    return true;
+  }
+  return false;
+}
+
+struct InstallCsBorrow {
+  InstallCsBorrow() {
+    g_rex_critsec_before_block = &MainBeforeBlock;
+    g_rex_critsec_lent_leave = &MainLentLeave;
+  }
+} g_install_cs_borrow;
+}  // namespace

@@ -61,6 +61,22 @@ REXCVAR_DEFINE_INT32(prototype_lsfg_dump, 0, "Prototype/Diagnostics",
                      "LSFG check: this many dumps (from 2 minutes on, one every 10 s) of the previous real, the generated and the new real "
                      "picture into sdmc:/switch/prototype-nx/lsfgdump (raw RGBA, w and h first)")
     .range(0, 10);
+// prototype-nx (2026-12-11, the user: "reduzcas la latencia de los modos 20 x 2 y 25 x 2"): r111 held 25 / 20 on the
+// present thread (the real image kept its share before the slot was freed), so the game had already drawn the next frame,
+// which waited a whole job for a slot: up to 40 / 50 ms more before each real frame reached the screen. Now the game's
+// own limiter (prototype_keys.cpp renutFrameLimit, at the end of its Swap) paces it to 25 / 20, a frame reaches the
+// present thread with nothing queued before it, and the slot is free as soon as its real image is up.
+REXCVAR_DEFINE_BOOL(prototype_lsfg_low_latency, true, "Prototype/Graphics",
+                    "LSFG's 25 x2 and 20 x2: the game's frame limiter holds 25 / 20 (no frame queued behind the one on "
+                    "screen). false: the present thread holds them, as in r111 (one more interval of latency)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// prototype-nx (2026-12-11, base ports 732-733, which took this LSFG as renut_lsfg_*): the shader cache is read from the
+// shared folder first (<folder>/Cache/Deko3D/{Performance,Quality}, one copy for every port and emulator, naga's layout),
+// then from the port's own (sdmc:/switch/prototype-nx/lsfg/Cache/..., where the installer puts it).
+REXCVAR_DEFINE_STRING(prototype_lsfg_folder, "sdmc:/config/lsfg", "Prototype/Graphics",
+                      "LSFG's shared folder: its shader cache is read from <folder>/Cache/Deko3D/Performance and /Quality "
+                      "first, then from sdmc:/switch/prototype-nx/lsfg/Cache. \"\": the port's own folder only")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(prototype_lsfg_max_height, 720, "Prototype/Graphics",
                      "The generator works at the output size up to this many lines (docked 1080p: 1280x720, blitted)")
     .range(360, 1080);
@@ -68,6 +84,8 @@ REXCVAR_DEFINE_INT32(prototype_lsfg_max_height, 720, "Prototype/Graphics",
 namespace blur {
 extern std::atomic<bool> g_prototype_game_menu_open;  // game_menu.cpp: Renut's menu open (LSFG pauses)
 }
+// prototype_keys.cpp renutFrameLimit: the rate the game is held to for LSFG's 25 x2 / 20 x2 (0: none), from Planned.
+extern std::atomic<int> g_prototype_lsfg_hold_fps;
 
 namespace renut::gpu::lsfg_present {
 namespace {
@@ -84,9 +102,16 @@ constexpr uint64_t kMemoryBudget = 128ull * 1024 * 1024;  // Cemu-nx's
 constexpr uint8_t kHazardRead = 1, kHazardWritten = 2;
 constexpr uint32_t kSlices = 4, kSliceSize = 256 * 1024;  // command memory: one slice per present, fenced
 
-const char *CacheDirectory(bool performance) {
-  return performance ? "sdmc:/switch/prototype-nx/lsfg/Cache/Performance"
-                     : "sdmc:/switch/prototype-nx/lsfg/Cache/Quality";
+std::vector<std::string> CacheDirectories(bool performance) {
+  const char *mode = performance ? "/Performance" : "/Quality";
+  std::vector<std::string> dirs;
+  std::string shared = REXCVAR_GET(prototype_lsfg_folder);
+  while (!shared.empty() && (shared.back() == '/' || shared.back() == '\\'))
+    shared.pop_back();
+  if (!shared.empty())
+    dirs.push_back(shared + "/Cache/Deko3D" + mode);
+  dirs.push_back(std::string("sdmc:/switch/prototype-nx/lsfg/Cache") + mode);
+  return dirs;
 }
 
 [[noreturn]] void Fail(const std::string &why) { throw std::runtime_error(why); }
@@ -168,8 +193,23 @@ class FrameGen {
     config_.flow_numerator = 1;
     config_.flow_denominator = flow >= 3 ? 4u : flow >= 2 ? 2u : 1u;
 
-    if (const auto code = ::lsfg::cache::read(CacheDirectory(performance), cache_); !::lsfg::succeeded(code))
-      Fail("shader cache not readable (" + Name(code) + "): copy colosia's private/lsfg/prep/cache to the SD");
+    {
+      auto code = ::lsfg::ErrorCode{};
+      std::string tried;
+      bool read = false;
+      for (const std::string &dir : CacheDirectories(performance)) {
+        code = ::lsfg::cache::read(dir.c_str(), cache_);
+        if (::lsfg::succeeded(code)) {
+          REXLOG_INFO("[lsfg] shader cache from {}", dir);
+          read = true;
+          break;
+        }
+        tried += (tried.empty() ? "" : ", ") + dir;
+      }
+      if (!read)
+        Fail("shader cache not readable (" + Name(code) + "): the installer prepares it from your own Lossless.dll (tried " +
+             tried + ")");
+    }
     if (const auto code = graph::build(config_, cache_.graph); !::lsfg::succeeded(code))
       Fail("no chain for this configuration (" + Name(code) + ")");
     ::lsfg::cache::describe(cache_.header, cache_.graph);
@@ -631,8 +671,12 @@ uint32_t Planned(bool, uint32_t swap_images) {
     logged = true;
     REXLOG_INFO("[lsfg] mode {}, {} swap images", mode, swap_images);
   }
-  if (mode <= 0 || blur::g_prototype_game_menu_open.load(std::memory_order_relaxed))
+  static const bool low_latency = REXCVAR_GET(prototype_lsfg_low_latency);
+  if (mode <= 0 || blur::g_prototype_game_menu_open.load(std::memory_order_relaxed)) {
+    g_prototype_lsfg_hold_fps.store(0, std::memory_order_relaxed);
     return 0;
+  }
+  g_prototype_lsfg_hold_fps.store(!low_latency ? 0 : mode == 2 ? 25 : mode == 3 ? 20 : 0, std::memory_order_relaxed);
   return 1u;  // x2 only (the user, 2026-12-05; x3 removed 2026-12-08); r111's modes 2 / 3 are x2 held at 25 / 20
 }
 
@@ -810,7 +854,8 @@ void SubmitFrame(plume::Deko3DSwapChain *swap, const DkImage &real) {
   // r111: modes 2 / 3 hold the real frames at 25 / 20 (40 / 50 ms a pair); mode 1 as before (the refreshes hold 30).
   const int mode_now = REXCVAR_GET(prototype_lsfg_mode);
   const double hold_ns = mode_now == 2 ? 1e9 / 25.0 : mode_now == 3 ? 1e9 / 20.0 : 0.0;
-  job.hold = hold_ns > 0;
+  static const bool low_latency = REXCVAR_GET(prototype_lsfg_low_latency);
+  job.hold = hold_ns > 0 && !low_latency;  // low latency: the game's limiter holds them (Planned)
   job.step_ns = std::max(st.real_ema_ns, hold_ns) / double(job.gens + 1);
   job.interval_gen = std::clamp(int(job.step_ns / kRefreshNs), 1, 4);  // down: the wait below does the rest
   {

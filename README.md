@@ -108,6 +108,20 @@ closes; the rest change at once.
 The [performance figures](#performance-at-stock-clocks) above were measured with 2x MSAA and handheld dynamic
 resolution on, not with these defaults.
 
+## What's new in 1.2.1
+
+- **Frozen picture fixed:** one of the game's threads could wait for another's reply while that one, serving the
+  request, waited for a lock the first held; the picture stopped for good (the sound went on). The serving thread now
+  borrows the lock while its holder is parked waiting on it. Option `prototype_fix_cs_borrow` (on).
+- **Stream requests:** the engine's stream servicer clears its busy flag together with the request's completion, under
+  the stream's lock. Option `prototype_fix_stream_busy` (on). Part of it is a patch in the generated code
+  (`sub_82AE6210`, `sub_82AE4EF8`).
+- **Renut base 736** and a new PGO profile.
+- **LSFG:** lower latency in 25 x2 and 20 x2 (the game's own frame limiter holds the rate, `prototype_lsfg_low_latency`,
+  on); the LSFG cache folder is shared with other LSFG ports (`sdmc:/config/lsfg/Cache/Deko3D` first).
+- **Less measuring:** the disc I/O accounting and its `[io]` report, the XMA audio cost meter and its `[xma]` report and
+  the XMA frame cache report are off by default (`prototype_measurements`, false).
+
 ## What's new in 1.2.0
 
 - **Endless loading screen fixed:** with the CPU clock raised, a cinematic or a load could stay on the loading

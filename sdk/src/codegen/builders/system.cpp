@@ -11,6 +11,7 @@
 
 #include "builder_context.h"
 #include "helpers.h"
+#include "../codegen_flags.h"  // port 670
 
 namespace rex::codegen {
 
@@ -174,14 +175,14 @@ bool build_dcbtst(BuilderContext& ctx) {
 }
 
 bool build_dcbz(BuilderContext& ctx) {
-  // prototype-nx (2026-11-28): the Xbox 360 has no short cache line: a plain dcbz clears the whole 128-byte line, as
-  // dcbz128 does (xenia-canary 72ce130, "Xbox360 cache line is always 128 bytes"). 32 bytes left 96 of them holding
-  // old data: Prototype's player, NPCs and vehicles fell through the ground (its collision data cleared with dcbz).
+  // Port 670 (prototype-nx, xenia-canary 72ce130): the Xbox 360 has no short cache line, a plain dcbz clears the whole
+  // 128-byte line (codegen_dcbz_whole_line; false: 32 bytes aligned to 32, as before).
+  const bool whole = REXCVAR_GET(codegen_dcbz_whole_line);
   ctx.print("\t{} = (", ctx.ea());
   if (ctx.insn.operands[0] != 0)
     ctx.print("{}.u32 + ", ctx.r(ctx.insn.operands[0]));
-  ctx.println("{}.u32) & ~127;", ctx.r(ctx.insn.operands[1]));
-  ctx.println("\tmemset((void*)REX_RAW_ADDR({}), 0, 128);", ctx.ea());
+  ctx.println("{}.u32) & ~{};", ctx.r(ctx.insn.operands[1]), whole ? 127 : 31);
+  ctx.println("\tmemset((void*)REX_RAW_ADDR({}), 0, {});", ctx.ea(), whole ? 128 : 32);
   return true;
 }
 

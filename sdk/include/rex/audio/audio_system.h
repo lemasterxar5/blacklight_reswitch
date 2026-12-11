@@ -40,6 +40,11 @@ class XmaDecoder;
 // no game locks held. nullptr = none.
 using HookBeforeFrame = void (*)(size_t client_index);
 void SetHookBeforeFrame(HookBeforeFrame hook);
+// Port 734 (ds2-nx 0.0.7, b57e117): called on the audio worker when the client's callback has returned: the guest
+// has rendered (and submitted) the frame, every source it read for it has been read. ds2-nx wakes FMOD's mixer from
+// it (its crackle fix). nullptr = none (the default: one acquire load a frame).
+using HookAfterFrame = void (*)(size_t client_index);
+void SetHookAfterFrame(HookAfterFrame hook);
 
 class AudioSystem : public system::IAudioSystem {
  public:

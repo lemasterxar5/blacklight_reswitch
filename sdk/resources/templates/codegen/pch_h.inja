@@ -20,7 +20,9 @@
 #define REX_IMAGE_BASE {{ image_base }}ull
 #define REX_IMAGE_SIZE {{ image_size }}ull
 #define REX_CODE_BASE {{ code_base }}ull
-#define REX_CODE_SIZE {{ code_size }}ull
+{% if function_table_moved %}// street12-nx: this module's dispatch table, moved off its image end (it would run into another module's image).
+#define REX_FUNCTION_TABLE_BASE {{ function_table_base }}ull
+{% endif %}#define REX_CODE_SIZE {{ code_size }}ull
 #define REX_THUNK_RESERVE_SIZE {{ thunk_reserve_size }}ull
 
 #define REXCRT_HEAP {% if rexcrt_heap %}1{% else %}0{% endif %}
@@ -290,7 +292,12 @@ extern PPCFuncMapping PPCFuncMappings[];
 #define REX_CALL_FUNC(x) x(ctx, base)
 
 {% include "codegen/_indirect_call.inja" %}
-
+{% if function_table_moved %}// port 690: this module's table was moved off its image end; the lookup reads it from REX_FUNCTION_TABLE_BASE.
+// (Only emitted when moved, so a project whose tables fit gets the same pch bytes as before.)
+#undef REX_LOOKUP_FUNC
+#define REX_LOOKUP_FUNC(x, y) \
+  (*(PPCFunc**)(x + REX_FUNCTION_TABLE_BASE + (u64(u32(y) - REX_CODE_BASE) * 2)))
+{% endif %}
 //=============================================================================
 // Flush Mode
 //=============================================================================

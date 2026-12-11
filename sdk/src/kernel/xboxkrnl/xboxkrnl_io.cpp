@@ -58,6 +58,18 @@ extern "C" void RexBootMark(const char* stage);  // prototype-nx: ui/windowed_ap
  *
  * A monotonic clock read per call is a few nanoseconds next to a trip to the SD. It is on.
  */
+// prototype-nx (2026-12-11, r114b; the user: "una build que desactive las mediciones pesadas"): the [io] read and open
+// accounting (the range table under its mutex on every read) with its [io] report, and the XMA cost meter (clock reads
+// and atomic adds on ~1,500 kicks a second, xma_decoder.cpp) with its [xma] report and the XMA frame cache's line
+// (xma_context.cpp). false (the default): none of them; the [io] SLOW warnings stay.
+REXCVAR_DEFINE_BOOL(prototype_measurements, false, "Prototype",
+                    "The [io], [xma] and XMA frame cache measurements and their log reports (false: none, the default)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+extern "C" bool RexMeasurementsOn() {
+  static const bool on = REXCVAR_GET(prototype_measurements);
+  return on;
+}
+
 REXCVAR_DEFINE_INT32(masseffect_io_warning_ms, 8, "Filesystem",
                      "Logs a warning for every open or read that takes more than this many ms (0 = never).");
 REXCVAR_DEFINE_INT32(masseffect_io_us_per_kb, 0, "Filesystem",
@@ -71,6 +83,8 @@ REXCVAR_DEFINE_BOOL(deadpool_ntopenfile_share_access, true, "Kernel",
                     "options. false: the fifth taken as the open options and the sixth not read, as before (a "
                     "FILE_SHARE_READ of 1 then reads as FILE_DIRECTORY_FILE)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+
+REXCVAR_DECLARE(bool, xam_task_handle_exact);  // port 725 (xam_task.cpp)
 
 namespace rex::kernel::xboxkrnl {
 
@@ -212,6 +226,7 @@ inline void MaxAtomic(std::atomic<uint64_t>& target, uint64_t value) {
 
 // A single thread writes the summary: whichever wins the exchange of the next deadline.
 void MaybeSummaryIo(uint64_t now_us) {
+  if (!RexMeasurementsOn()) return;  // prototype-nx (r114b)
   const int32_t period_s = REXCVAR_GET(masseffect_io_summary_s);
   if (period_s <= 0) {
     return;
@@ -361,13 +376,16 @@ void MaybeSummaryIo(uint64_t now_us) {
 
 // Always measured: reading the monotonic clock on Horizon is a processor register read, not a system call.
 inline void NoteOpening(uint64_t us, bool ok, const std::string_view path) {
-  if (ok) {
+  if (!RexMeasurementsOn()) {
+  } else if (ok) {
     g_io.opens_ok.fetch_add(1, std::memory_order_relaxed);
   } else {
     g_io.opens_failure.fetch_add(1, std::memory_order_relaxed);
   }
-  g_io.us_opens.fetch_add(us, std::memory_order_relaxed);
-  MaxAtomic(g_io.us_opening_worst, us);
+  if (RexMeasurementsOn()) {
+    g_io.us_opens.fetch_add(us, std::memory_order_relaxed);
+    MaxAtomic(g_io.us_opening_worst, us);
+  }
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
@@ -379,12 +397,14 @@ inline void NoteOpening(uint64_t us, bool ok, const std::string_view path) {
 
 inline void NoteRead(uint64_t us, uint32_t bytes, const std::string_view path,
                           uint64_t displacement) {
-  g_io.reads.fetch_add(1, std::memory_order_relaxed);
-  g_io.bytes_read.fetch_add(bytes, std::memory_order_relaxed);
-  g_io.us_reads.fetch_add(us, std::memory_order_relaxed);
-  MaxAtomic(g_io.us_read_worst, us);
-
-  const bool reread = NoteRange(path, displacement, bytes);
+  bool reread = false;
+  if (RexMeasurementsOn()) {
+    g_io.reads.fetch_add(1, std::memory_order_relaxed);
+    g_io.bytes_read.fetch_add(bytes, std::memory_order_relaxed);
+    g_io.us_reads.fetch_add(us, std::memory_order_relaxed);
+    MaxAtomic(g_io.us_read_worst, us);
+    reread = NoteRange(path, displacement, bytes);
+  }
 
   const int32_t warning_ms = REXCVAR_GET(masseffect_io_warning_ms);
   if (warning_ms > 0 && us >= static_cast<uint64_t>(warning_ms) * 1000ull &&
@@ -1179,6 +1199,19 @@ u32 IoCreateDevice_entry(u32 device_struct, u32 r4, u32 r5, u32 r6, u32 r7, mapp
 }
 
 u32 IoDismountVolumeByFileHandle_entry(u32 handle) {
+  // Port 725 (upstream ReXGlue v0.14.0, its 18aca74): the handle is checked (no object: invalid handle; not a
+  // file: a type mismatch); the mounts hold no cached copy of a volume to write back. With xam_task_handle_exact.
+  static const bool exact = REXCVAR_GET(xam_task_handle_exact);
+  if (exact) {
+    auto object = REX_KERNEL_OBJECTS()->LookupObject<rex::system::XObject>(handle);
+    if (!object) {
+      return X_STATUS_INVALID_HANDLE;
+    }
+    if (object->type() != rex::system::XObject::Type::File) {
+      return X_STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    return X_STATUS_SUCCESS;
+  }
   REXKRNL_WARN("IoDismountVolumeByFileHandle({:#x}) - stub", (uint32_t)handle);
   return X_STATUS_SUCCESS;
 }

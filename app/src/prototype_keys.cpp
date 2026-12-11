@@ -111,6 +111,10 @@ void PrototypeReserveDrawCore() {
 #endif
 }
 
+// prototype-nx (2026-12-11): LSFG's 25 x2 / 20 x2 with prototype_lsfg_low_latency: the rate the game is held to (the
+// renderer's lsfg_present.cpp Planned writes it each frame; 0 with LSFG off, at 30 x2 or with the menu open).
+std::atomic<int> g_prototype_lsfg_hold_fps{0};
+
 void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
   static const int configured = [] {
@@ -120,6 +124,9 @@ void renutFrameLimit() {
   static const bool game_interval = REXCVAR_GET(prototype_game_interval);
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
   int fps = live >= 0 ? live : configured;
+  // LSFG's 25 x2 / 20 x2: the game at that rate at most (a lower player cap stays).
+  if (const int hold = g_prototype_lsfg_hold_fps.load(std::memory_order_relaxed); hold > 0 && (fps <= 0 || fps > hold))
+    fps = hold;
   if (fps <= 0 && game_interval)
     fps = g_game_interval_fps.load(std::memory_order_relaxed);
   // pacman-nx (2026-11-03, pacman_vblank_display_sync, futari-nx's): with no frame cap the display's refresh starts the
