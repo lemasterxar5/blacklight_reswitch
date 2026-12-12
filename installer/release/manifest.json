@@ -1,6 +1,6 @@
 {
   "comment": "Builds of Blacklight ReSwitch, by the SHA-256 of the Xbox 360 default.xex they were recompiled from. The files are assets of a release of lemasterxar5/blacklight_reswitch, copied into release/ by the deploy workflow.",
-  "release_tag": "1.2.0",
+  "release_tag": "1.2.1",
   "required": [
     "00art.rcf",
     "00audio.rcf",
@@ -46,8 +46,8 @@
       "nro": {
         "file": "renut.nro",
         "target": "renut.nro",
-        "sha256": "a996e47dce76fa0429d81de061a01401521fe7ca8f5fddcaaaf42b2a628f42c5",
-        "size": 99121355
+        "sha256": "efb69268418e4e862206aab3e3bd60c62844cd71420f3efcb196f028b9356a2e",
+        "size": 98629835
       },
       "shaders": [
         {
