@@ -46,9 +46,15 @@ if(REXGLUE_PLATFORM_SWITCH)
     set(PLUME_DEKO3D ON CACHE BOOL "deko3d back end (Switch)" FORCE)
     # The host shaders' deko3d blobs (gpu.cmake renut_host_shader) need the PC tools tools/deko3d_build_tools.sh builds.
     set(BANJO_DEKO3D_HOST_SHADERS ON)
-    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross.exe" CACHE FILEPATH
+    # Port 956 (hydro-thunder-nx 92606f50): the PC tools carry .exe only on a Windows host (a Linux host builds them without).
+    if(CMAKE_HOST_WIN32)
+        set(_banjo_host_exe ".exe")
+    else()
+        set(_banjo_host_exe "")
+    endif()
+    set(BANJO_DEKO3D_SPIRV_CROSS "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/spirv-cross-build/spirv-cross${_banjo_host_exe}" CACHE FILEPATH
         "SPIRV-Cross for the deko3d host shaders (tools/deko3d_build_tools.sh)")
-    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam.exe" CACHE FILEPATH
+    set(BANJO_DEKO3D_UAM "${CMAKE_SOURCE_DIR}/../out/deko3d_tools/uam-build/uam${_banjo_host_exe}" CACHE FILEPATH
         "uam (thirdparty/uam built for the PC) for the deko3d host shaders (tools/deko3d_build_tools.sh)")
     foreach(_banjo_tool BANJO_DEKO3D_SPIRV_CROSS BANJO_DEKO3D_UAM)
         if(NOT EXISTS "${${_banjo_tool}}")
@@ -76,7 +82,11 @@ if(REXGLUE_PLATFORM_SWITCH)
                                 "tools/renut_switch_shader_cache.py (Renut's XenosRecomp runs on the host)")
         endif()
         target_sources(${TARGET} PRIVATE "${BANJO_RENUT_SHADER_CACHE_CPP}")
-        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names the SPIR-V blob relative to app/ (tools/renut_switch_shader_cache.py).
+        # prototype-nx (2026-12-26): -fno-lto, for both embedded files: an LTO link assembles them anew and drops -Wa,
+        # so the .incbin's path (relative to app/ since port 981) was not found. They hold data only.
+        set_source_files_properties("${BANJO_RENUT_SHADER_CACHE_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR};-fno-lto")
     endfunction()
 endif()
 
@@ -105,7 +115,9 @@ if(REXGLUE_PLATFORM_SWITCH)
     target_sources(banjo_renut_gpu PRIVATE "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_deko3d.cpp")
     if(EXISTS "${BANJO_DEKO3D_GLSL_CPP}")
         target_sources(banjo_renut_gpu PRIVATE "${BANJO_DEKO3D_GLSL_CPP}")
-        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+        # Port 981: its .incbin names deko3d_glsl.bin relative to app/ (tools/deko3d_shader_package.py).
+        set_source_files_properties("${BANJO_DEKO3D_GLSL_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+                                    COMPILE_OPTIONS "-Wa,-I${CMAKE_SOURCE_DIR};-fno-lto")
     elseif(BANJO_RENUT_RELEASE_SHADERS)
         message(STATUS "banjo: no GLSL package in the NRO (BANJO_RENUT_RELEASE_SHADERS): deko3d_glsl.bin beside it")
     else()
@@ -136,7 +148,9 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 # have function-local statics from other ports since. A port that checks its statics turns it on.
 option(SSASR_NO_THREADSAFE_STATICS_MORE "Ten more of the game thread's renderer files without thread-safe statics" OFF)
 if(SSASR_NO_THREADSAFE_STATICS_MORE)
-    set_source_files_properties(
+    # Port 411 (itc-nx d1948526): set_property, as the block above: set_source_files_properties takes no APPEND PROPERTY
+    # form, so turning the option on failed at configure.
+    set_property(SOURCE
         # ssasr-nx (2026-11-26, batch 4 #18, the user: "Do all 50 in current batch please"): the game thread's per-draw
         # files too (the delta chain, the setters and their hooks, the callbacks, the stack headers, the gamma note):
         # their function-local statics are a key's value (the same whichever thread sets it), a log count, or
@@ -173,6 +187,19 @@ if(REXGLUE_PLATFORM_SWITCH AND NOT REXGLUE_SWITCH_NVK)
 endif()
 target_link_libraries(renut PRIVATE banjo_renut_gpu)
 target_compile_definitions(renut PRIVATE BANJO_RENUT_RENDERER=1)
+# Port 746: a diagnostic build whose keys renut_hooks_off / renut_hooks_only switch single hooks off.
+option(RENUT_HOOK_BISECT "Renut's hooks can be switched off one by one by key (a porting diagnostic)" OFF)
+if(RENUT_HOOK_BISECT)
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_HOOK_BISECT)
+    target_compile_definitions(renut PRIVATE RENUT_HOOK_BISECT)
+endif()
+# Port 745: the draws in a submit run (6 or 14; renut_engine/gpu/backend/render_thread.cpp). prototype-nx: 14
+# (2026-12-04, run53: +0.4-0.9 fps; its own measurement).
+set(RENUT_SUBMIT_RUN_DRAWS 14 CACHE STRING "Staged draws in one submit run: 6 or 14")
+set_property(CACHE RENUT_SUBMIT_RUN_DRAWS PROPERTY STRINGS 6 14)
+if(NOT RENUT_SUBMIT_RUN_DRAWS STREQUAL "6")
+    target_compile_definitions(banjo_renut_gpu PRIVATE RENUT_SUBMIT_RUN_DRAWS=${RENUT_SUBMIT_RUN_DRAWS})
+endif()
 # katamari-nx (2026-10-30): Renut's hooks at the game's D3D functions are registered in this build; OFF compiles them
 # unregistered (banjo_renut_select.h). prototype-nx (2026-11-27): OFF until every hook is moved to Prototype's XDK
 # 2.0.7978 functions (tools/xdk_sigmatch.py find / hooks, docs/xdk-notes.md); the addresses in the hook files are still

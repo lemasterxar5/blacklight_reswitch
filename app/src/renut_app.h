@@ -1,6 +1,7 @@
 #pragma once
 #include "profiler/banjo_pc_profiler.h"
 #include "banjo_pgo.h"
+#include "renut_bolt.h"  // renut-ultimate (2026-12-11): a BOLT-instrumented NRO's counter dumps
 #include <rex/filesystem.h>
 #include <rex/platform.h>
 #include <rex/rex_app.h>
@@ -83,7 +84,7 @@ namespace renut { void RegisterBranchThunks(); }  // port 688: src/renut_branch_
 
 extern "C" const char* RexAppBuildStamp(void);  // port 193 (TFU-nx's): src/build_stamp.cpp
 
-namespace prototype { void RegisterBranchThunks(); }  // prototype-nx (prototype_thunks.cpp)
+void PrototypeTakeOldKeys(const std::filesystem::path& config);  // prototype_keys.cpp
 
 class RenutApp : public rex::ReXApp {
 public:
@@ -188,6 +189,7 @@ public:
     // (src/me, from masseffect-nx) and the emulated Xenos GPU plugin is not loaded (ReXApp only loads it
     // when config.graphics is empty).
     void OnPreSetup(rex::RuntimeConfig& config) override {
+        PrototypeTakeOldKeys(rex::filesystem::GetExecutableFolder() / "prototype.toml");  // prototype_keys.cpp
         banjo::ApplyMasterSwitches();
 #if REX_PLATFORM_SWITCH
         // Before the Vulkan device exists (the graphics system creates it after this). Mesa's own disk cache
@@ -269,7 +271,7 @@ public:
     // (GlobalMemoryStatus, then two XPhysicalAllocs), so the heap's usual reservation at CreateDevice found nothing
     // ("Record heap: reserving even 16777216 bytes failed"). Reserved first, the game's query counts it as taken.
     void OnPreLaunchModule() override {
-        prototype::RegisterBranchThunks();  // prototype-nx: the `b target` thunks codegen missed (prototype_thunks.cpp)
+        renut::RegisterBranchThunks();  // port 688 (this port's own, now the base's): src/renut_branch_thunks.inc
 #if BANJO_RENUT_RENDERER
         if (banjo::renut_gpu::Active() && !renut::gpu::records::Init())
             REXLOG_ERROR("prototype-nx: Renut's record heap could not be reserved before the game");
@@ -313,6 +315,8 @@ public:
 #endif
         // The PGO-instrumented build (BANJO_PGO=generate) saves its counts to pgo/ every 2 minutes (nothing otherwise).
         banjo::pgo::Start();
+        // A BOLT-instrumented NRO (docs/bolt-switch.md) saves its counters to bolt/ the same way (nothing otherwise).
+        renut::bolt::Start();
         // Port 395 (Gears-NX): the runtime census's "[census]" lines come with Renut's 10 s line, which the emulated GPU
         // (banjo_renderer = "emulated") never runs: with Renut off and banjo_diag_runtime_census on, a thread of its own
         // reports them every 10 s (CG-13's census of a game on the emulated GPU).
@@ -335,7 +339,10 @@ public:
 
     // The PGO-instrumented build saves its counts when the game loses focus (HOME menu): it may be closed from there.
     void OnWindowFocusChanged(bool focused) override {
-        if (!focused) banjo::pgo::DumpNow();
+        if (!focused) {
+            banjo::pgo::DumpNow();
+            renut::bolt::DumpNow();
+        }
     }
 
     void OnShutdown() override {
@@ -366,6 +373,7 @@ public:
 #endif
         renut::mnk::DetachWindow();
         banjo::pgo::Stop();
+        renut::bolt::Stop();
     }
 
     // A game_root folder next to the executable is used when no path was given.

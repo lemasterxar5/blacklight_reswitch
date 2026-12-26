@@ -1,6 +1,7 @@
 #include "profiler/switch_stall_watch.h"
 #include "profiler/switch_cpu_profiler.h"
 
+#include <rex/kernel/guest_block_hook.h> // game-code batch 4, idea 256
 #include <rex/system/wait_registry.h>
 
 #include <switch.h>
@@ -242,6 +243,35 @@ namespace
                 snprintf(line, sizeof(line), "; guest LR 0x%08x, callers 0x%08x 0x%08x 0x%08x 0x%08x", w.guest[0],
                     w.guest[1], w.guest[2], w.guest[3], w.guest[4]);
                 out += line;
+            }
+
+            // Port 592 (Theft4-NX U45): an event inside a guest RTL_CRITICAL_SECTION (RtlEnterCriticalSection's slow
+            // path waits on it): the section's words and its owner by name (a thread that has blocked once is known).
+            if (w.object_type == 2 /* Event */ && w.object_host != nullptr)
+            {
+                const wr::CritSecView cs = wr::ReadCriticalSection(w.object_guest, w.object_host);
+                if (cs.read && cs.fits)
+                {
+                    char ownerName[64];
+                    snprintf(ownerName, sizeof(ownerName), "not known: it has not blocked since the watchdog started");
+                    const uint32_t host = wr::HostThreadOfKthread(cs.owner);
+                    for (size_t t = 0; host != 0 && t < threadCount; t++)
+                    {
+                        if (g_captures[t].handle == host)
+                        {
+                            snprintf(ownerName, sizeof(ownerName), "%.47s", g_captures[t].name);
+                            break;
+                        }
+                    }
+                    snprintf(line, sizeof(line), "; at 0x%08x, a critical section: lock count %d, recursion %d, owner "
+                        "KTHREAD 0x%08x (%s)", w.object_guest, cs.lock_count, cs.recursion, cs.owner, ownerName);
+                    out += line;
+                }
+                else if (cs.read && cs.lock_count == -1 && cs.owner == 0)
+                {
+                    snprintf(line, sizeof(line), "; at 0x%08x, a critical section free now", w.object_guest);
+                    out += line;
+                }
             }
 
             const wr::SignalView s = wr::FindSignal(w.handle);
@@ -529,6 +559,7 @@ void os::switch_stall_watch::Start(double seconds, double quiet_seconds, bool wa
     g_waits = waits;
     g_quietTicks = quiet_seconds > 0.0 ? armNsToTicks(uint64_t(quiet_seconds * 1e9)) : 0;
     rex::system::waitreg::g_on.store(waits, std::memory_order_relaxed);
+    rex::kernel::SetWaitGate(rex::kernel::kWaitGateNotes, waits); // game-code batch 4, idea 256
     rex::system::waitreg::g_reads_on.store(g_quietTicks != 0 || waits, std::memory_order_relaxed);
     if (const char* dir = RexSwitchLogDir(); dir != nullptr && dir[0] != '\0')
     {

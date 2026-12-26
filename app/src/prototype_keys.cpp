@@ -12,13 +12,22 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <thread>
 
 #include "profiler/profiler.h"
 #include "renut_engine/display_sync.h"
+#include "renut_engine/limiter_spin.h"  // port 698
 
 // N&B's XAudio natives (its reverb and sample-rate converter at N&B's addresses).
+// Port 698 (Street12-NX v0.91.0): see renut_engine/limiter_spin.h.
+REXCVAR_DEFINE_BOOL(renut_limiter_spin_hint, false, "Prototype/Performance",
+                    "The frame limiter's last 50 us before a release spin on the CPU's yield hint, not 400 us of kernel yields "
+                    "(65,000 syscalls a second at a 30 fps cap). false: as before. Read at start")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_native_reverb, false, "Prototype/Not built", "N&B's native XAudio reverb (not in this port)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(banjo_native_reverb_verify, false, "Prototype/Not built", "Verify mode of the above (not in this port)")
@@ -111,9 +120,25 @@ void PrototypeReserveDrawCore() {
 #endif
 }
 
-// prototype-nx (2026-12-11): LSFG's 25 x2 / 20 x2 with prototype_lsfg_low_latency: the rate the game is held to (the
+// prototype-nx (2026-12-26, the sync with the base at 5c5e409a): frame generation's keys are the base's now
+// (renut_lsfg_*). A player's file from 1.2.1 or before still names the old two: they are taken when the file has no line of
+// the new ones (the menu writes the new ones, and those rule from then on).
+REXCVAR_DEFINE_INT32(prototype_lsfg_mode, 0, "Prototype/Graphics", "The old name of renut_lsfg_mode (1.2.1 and before)")
+    .range(0, 3);
+REXCVAR_DEFINE_BOOL(prototype_lsfg_performance, true, "Prototype/Graphics",
+                    "The old name of renut_lsfg_performance (1.2.1 and before)");
+void PrototypeTakeOldKeys(const std::filesystem::path& config) {
+  std::ifstream in(config, std::ios::binary);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (text.find("renut_lsfg_mode") == std::string::npos && REXCVAR_GET(prototype_lsfg_mode) != 0)
+    rex::cvar::SetFlagByName("renut_lsfg_mode", std::to_string(REXCVAR_GET(prototype_lsfg_mode)));
+  if (text.find("renut_lsfg_performance") == std::string::npos && !REXCVAR_GET(prototype_lsfg_performance))
+    rex::cvar::SetFlagByName("renut_lsfg_performance", "false");
+}
+
+// prototype-nx (2026-12-11): LSFG's 25 x2 / 20 x2 with renut_lsfg_low_latency: the rate the game is held to (the
 // renderer's lsfg_present.cpp Planned writes it each frame; 0 with LSFG off, at 30 x2 or with the menu open).
-std::atomic<int> g_prototype_lsfg_hold_fps{0};
+std::atomic<int> g_renut_lsfg_hold_fps{0};
 
 void renutFrameLimit() {
   using clock = std::chrono::steady_clock;
@@ -125,7 +150,7 @@ void renutFrameLimit() {
   const int live = g_frame_cap_live.load(std::memory_order_relaxed);
   int fps = live >= 0 ? live : configured;
   // LSFG's 25 x2 / 20 x2: the game at that rate at most (a lower player cap stays).
-  if (const int hold = g_prototype_lsfg_hold_fps.load(std::memory_order_relaxed); hold > 0 && (fps <= 0 || fps > hold))
+  if (const int hold = g_renut_lsfg_hold_fps.load(std::memory_order_relaxed); hold > 0 && (fps <= 0 || fps > hold))
     fps = hold;
   if (fps <= 0 && game_interval)
     fps = g_game_interval_fps.load(std::memory_order_relaxed);
@@ -147,7 +172,8 @@ void renutFrameLimit() {
   const clock::time_point wait_start = clock::now();
   clock::time_point now = wait_start;
   const auto frame = std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(1.0 / fps));
-  constexpr auto kTail = std::chrono::microseconds(400);
+  const bool spin_hint = renut::limiter::SpinHintOn();  // port 698
+  const auto kTail = renut::limiter::Tail(spin_hint);
   const auto wait_until = [&](clock::time_point target) {
     for (;;) {
       now = clock::now();
@@ -156,7 +182,7 @@ void renutFrameLimit() {
       if (target - now > kTail)
         std::this_thread::sleep_for(target - now - kTail);
       else
-        std::this_thread::yield();
+        renut::limiter::SpinPause(spin_hint);
     }
   };
   bool anchored = false;

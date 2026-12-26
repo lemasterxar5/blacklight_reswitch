@@ -925,6 +925,8 @@ void SyncPendingCount() {
 }
 
 u32 RecordingBuffer(u32 device_va) {
+  if constexpr (d3d::kDeviceOffsetCommandBuffer == 0)  // port 761: a D3D that records no command buffers
+    return 0;
   const auto *word = GuestPtr<const be_u32>(device_va + d3d::kDeviceOffsetCommandBuffer);
   return word ? u32(*word) : 0u;
 }
@@ -1066,8 +1068,8 @@ uint64_t ChangedChunks(const u8 *device, u8 *shadow) {
 // renut-ultimate (2026-11-20, port 196): TFU-nx (2026-11-11): XDK 2.0.6534's is 12,712 bytes (0x31A8, as N&B's base):
 // 40 bytes. S4ep1-nx (2026-11-14): XDK 2.0.11626's is 12,888 bytes (0x3258): 24 bytes, one vector and one word.
 // TakeLastChunk takes any of the three (a port at another XDK changes d3d.h's snapshot size, not this).
-// prototype-nx (2026-11-27): XDK 2.0.7978's is N&B's title update 3 size, 12,720 bytes (0x31B0, d3d.h): 48 bytes, three
-// vectors.
+// Port 748 (blacklight_reswitch, 2026-11-27): XDK 2.0.7978's is 12,720 bytes (0x31B0), as N&B's title update 3: 48 bytes,
+// three vectors.
 static_assert(kLastChunkBytes == 24 || kLastChunkBytes == 32 || kLastChunkBytes == 40 || kLastChunkBytes == 48,
               "TakeLastChunk's loads");
 inline uint64_t TakeChunk(const u8 *device, u8 *shadow) {
@@ -1119,6 +1121,12 @@ inline uint64_t TakeLastChunk(const u8 *device, u8 *shadow) {
       std::memcpy(&y, shadow + 32, 8);
       std::memcpy(shadow + 32, &x, 8);
       return uint64_t((vmaxvq_u8(vorrq_u8(d0, d1)) != 0) | (x != y));
+    }
+    if constexpr (kLastChunkBytes == 48) {  // port 748
+      const uint8x16_t a2 = vld1q_u8(device + 32);
+      const uint8x16_t d2 = veorq_u8(a2, vld1q_u8(shadow + 32));
+      vst1q_u8(shadow + 32, a2);
+      return vmaxvq_u8(vorrq_u8(vorrq_u8(d0, d1), d2)) != 0;
     }
     return vmaxvq_u8(vorrq_u8(d0, d1)) != 0;
   }

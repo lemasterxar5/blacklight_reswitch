@@ -16,12 +16,12 @@
 #include <mutex>
 #include <string>
 #include <utility>
-#include <algorithm>
 #include <vector>
 
 #include <rex/memory/utils.h>
 #include <rex/platform.h>  // port 655: REX_PLATFORM_SWITCH (the card groups)
 #include <rex/ppc/func.h>  // PPCFunc type
+#include <rex/system/access_gen_rule.h>  // port 863
 #include <rex/system/mmio_handler.h>
 #include <rex/thread/mutex.h>
 
@@ -232,6 +232,26 @@ class BaseHeap {
   // Type of specified heap
   HeapType heap_type() const { return heap_type_; }
 
+  // Port 863 (rex/system/access_gen_rule.h): this heap's page-access generation, raised by every operation on the heap
+  // that can take read access from a page, and one for each 16 MiB of it (the chunks the operation's pages lie in). The
+  // generation an answer "the bytes [lo, hi] of this heap are readable" is kept under: the chunk's when both ends are in
+  // one chunk of the heap (*chunk = its number), else the heap's (*chunk = kAccessGenNone). Raised at the start and the
+  // end of the operation, as g_page_access_generation is.
+  uint64_t page_access_generation() const { return page_access_generation_.load(std::memory_order_acquire); }
+  uint64_t access_generation_for(uint32_t lo, uint32_t hi, uint32_t* chunk) const {
+    *chunk = kAccessGenNone;
+    if (lo >= heap_base_ && hi >= lo && uint64_t(hi) - heap_base_ < heap_size_) {
+      *chunk = AccessGenChunkOf(uint64_t(lo) - heap_base_, uint64_t(hi) - heap_base_);
+    }
+    return *chunk == kAccessGenNone ? page_access_generation()
+                                    : chunk_access_gen_[*chunk].load(std::memory_order_acquire);
+  }
+  void RaiseAccessGenerations(uint32_t first_chunk, uint32_t last_chunk) {
+    page_access_generation_.fetch_add(1, std::memory_order_acq_rel);
+    for (uint32_t c = first_chunk; c <= last_chunk && c < kAccessGenChunks; ++c)
+      chunk_access_gen_[c].fetch_add(1, std::memory_order_acq_rel);
+  }
+
   // Offset added to the virtual addresses to convert them to host addresses
   // (not including membase).
   uint32_t host_address_offset() const { return host_address_offset_; }
@@ -355,37 +375,12 @@ class BaseHeap {
   rex::thread::global_critical_region global_critical_region_;
   std::recursive_mutex heap_mutex_;
   std::vector<PageEntry> page_table_;
-  // prototype-nx (2026-11-28, run10: AllocRange 2 % of the game's main thread): every page below this one is in use
-  // (state != 0), so a bottom-up search starts its scan at the first base at or past it. Guarded by heap_mutex_.
-  // Lowered when pages are released (Release, Reset, Restore); never raised past a page that is free.
-  uint32_t first_free_hint_ = 0;
-  // prototype-nx (2026-11-28, run11: AllocRange still 3,511 samples, the top-down searches): every page above this one
-  // is in use, so a top-down search starts at the highest base of its stride at or below it. -1: not walked yet (the
-  // table's top). Raised when pages are released; never lowered past a page that is free.
-  int64_t last_free_hint_ = -1;
-  // prototype-nx (2026-11-28, run12: 70 % of AllocRange in the bottom-up scan over used pages that carry no region,
-  // committed without a reservation): where a run of used pages that a scan walked ends. used_run_end_[p] is valid while
-  // used_run_gen_[p] == used_run_generation_: every page of [p, used_run_end_[p]) was in use, and still is, since any
-  // release starts a new generation (an allocation only makes more pages used). Guarded by heap_mutex_.
-  std::vector<uint32_t> used_run_end_;
-  std::vector<uint32_t> used_run_gen_;
-  uint32_t used_run_generation_ = 1;
-  // prototype-nx (2026-12-04, run41: AllocRange 2.9 % of main in its own code, ~570 one-page calls a second at ~100 us):
-  // one bit a page, set while the page is in use (state != 0), so the hints' walks over used pages become a word-wise
-  // search: the same page found. Kept by AllocRange, AllocFixed and Release; rebuilt after Reset and Restore (valid
-  // false). Guarded by heap_mutex_.
+  // Port 474 (heap_used_bitmap): a bit per page of page_table_, set while its state is not 0 (rex/system/page_bits.h),
+  // kept wherever a state goes to or from 0 (AllocFixed, AllocRange, Release, Restore, Reset); AllocRange searches it.
   std::vector<uint64_t> used_bits_;
-  bool used_bits_valid_ = false;
-  void EnsureUsedBits();
-  void MarkUsedBits(uint32_t first, uint32_t last, bool used);
-  uint32_t FirstFreeFrom(uint32_t page) const;       // page_table_.size() when none
-  int64_t LastFreeAtOrBelow(int64_t page) const;     // -1 when none
-  void ForgetUsedRuns() {
-    if (++used_run_generation_ == 0) {
-      std::fill(used_run_gen_.begin(), used_run_gen_.end(), 0u);
-      used_run_generation_ = 1;
-    }
-  }
+  void RebuildUsedBits();
+  std::atomic<uint64_t> page_access_generation_{1};  // port 863
+  std::atomic<uint64_t> chunk_access_gen_[kAccessGenChunks];
 };
 
 // Normal heap allowing allocations from guest virtual address ranges.

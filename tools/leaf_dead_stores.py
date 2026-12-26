@@ -298,6 +298,17 @@ def parse_function(lines):
             for k, line in enumerate(chunk):
                 if k < skip_to:
                     continue
+                # fable2-nx (2026-11-13): the generator's setjmp / longjmp (ppc_setjmp / ppc_longjmp, keyed by the guest
+                # jmp_buf address in r3) read the registers but have no "(ctx, base)": the r3 write before a longjmp was
+                # left out as dead (Fable 2's Lua error throw, ProcessAndProcessAndProcess158_82BCCB88: abort() in
+                # ppc_longjmp at the first Lua error). They read everything; a longjmp does not come back.
+                if 'ppc_longjmp(' in line:
+                    node.use = ALL
+                    node.exit = True
+                    falls = False
+                    break
+                if 'ppc_setjmp(' in line:
+                    node.use = ALL
                 h = HOOK_CALL.match(line)
                 if h and h.group(1) in MID_ASM_HOOKS:
                     node.use |= regs(line[h.end():])  # the registers it takes by reference
@@ -555,6 +566,15 @@ def address_taken(gen, image, starts, bodies):
             # every volatile register at a return. BLUR_LIVE_OUT_LISTS_NAMED=1: counted again.
             if os.environ.get('BLUR_LIVE_OUT_LISTS_NAMED', '0') != '1' and (
                     os.path.normcase(os.path.abspath(path)) in (NON_HOOK_LIST, NON_HOOK_LIST_NO_CACHE) or path.endswith('.draft.txt')):
+                continue
+            # renut-ultimate (2026-12-14, port 779): the memory predictor's rules name loads, not calls; a function whose first
+            # instruction is such a load, or that a rule's comment names, is not called from here (162 of them with the trail's
+            # rules, 18 before). RENUT_RULE_FILES_NAMED=1: counted again.
+            if os.environ.get('RENUT_RULE_FILES_NAMED', '0') != '1' and os.path.basename(path) in ('prefetch_ahead.txt', 'silent_stores.txt'):
+                continue
+            # Port 800's fix (2026-12-17): the hot roots' compiler options (banjo_hot_opt.inc) declare functions, they take no
+            # address and call nothing (read, they made 267 functions "taken": LiveOut everything). RENUT_HOT_OPT_NAMED=1: read.
+            if os.environ.get('RENUT_HOT_OPT_NAMED', '0') != '1' and os.path.basename(path) == 'banjo_hot_opt.inc':
                 continue
             if not NAMES_ALL and os.path.normcase(os.path.abspath(path)) in NATIVE_LISTS:  # ssasr-nx (loads batch M3)
                 continue

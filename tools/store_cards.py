@@ -107,7 +107,49 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
     }
   }
 }
+#if defined(REX_CARD_DIRECT)
+// renut-ultimate (2026-12-13, game-code idea 160; app/src/cpu/banjo_hot_card_runs.h says why): one compare of the address
+// tells the pages whose cards Renut never reads; only the others' cards are read, and cleared when set. No runs
+// (tools/gen_card_runs.py's forms below are this mark and nothing), so nothing to flush at calls and returns.
+#ifndef REX_CARD_WINDOW_CHECK
+#if defined(REX_CARD_WINDOW_LOOK)  // (RENUT_LATE_FORMS_CHECK: does a store go where idea 234's test does not look?)
+extern "C" void RexCardWindowStore(unsigned ea) noexcept;
+#define REX_CARD_WINDOW_CHECK(ea) ((void)(((u32)(ea) >> 24) == 0x7Fu ? RexCardWindowStore(ea) : (void)0))
+#else
+#define REX_CARD_WINDOW_CHECK(ea) ((void)0)
+#endif
+#endif
+[[gnu::always_inline]] static inline void rex_card_direct_g_(uint8_t* base_, u32 ea) {
+#if defined(REX_CARD_STRAIGHT)  // game-code idea 262 (cpu/banjo_hot_card_runs.h says why)
+  {
+    const uint64_t page = uint64_t(ea) >> 12;
+#elif defined(REX_CARD_BIT_TEST)  // game-code idea 234 (cpu/banjo_hot_card_runs.h says why)
+  REX_CARD_WINDOW_CHECK(ea);
+  if (int32_t(ea) < 0) {
+    const uint64_t page = uint64_t(ea) >> 12;
+#else
+  const uint64_t page = uint64_t(ea) >> 12;  // (idea 195: one shift, no constant register)
+  if (page >= 0x7F000u) {
+#endif
+    u8* const card = (u8*)(base_ + page);
+    if (__builtin_expect(*(volatile const u8*)card != 0, 0)) {
+#if defined(__SWITCH__)
+#if defined(REX_QUIET_CARDS)  // game-code idea 245: RexQuietCardMark (sdk/src/core/quiet_calls_switch.cpp)
+      __asm__ volatile("adr x17, 1f\\n\\tb RexQuietCardMark_%w0\\n1:" : : "r"(ea), "m"(*(const unsigned char(*)[])base_) : "x16", "x17");
+#else
+      *(volatile u8*)card = 0;
+      __asm__ volatile("dmb ishst\\n\\tstrb wzr, [%0, %1]" : : "r"(rex_card_groups), "r"((uintptr_t)(ea >> 18)));
+#endif
+#else
+      *card = 0;
+#endif
+    }
+  }
+}
+#define REX_CARD(ea) rex_card_direct_g_(base, (u32)(ea))
+#else
 #define REX_CARD(ea) rex_card_gen_(base, ((u32)(ea)) >> 12)
+#endif
 #else
 #define REX_CARD(ea) ((void)(*(u8*)(base + ((u32)(ea) >> 12)) = 0))
 #endif
@@ -168,12 +210,23 @@ extern "C" __attribute__((visibility("hidden"))) unsigned char rex_card_groups[]
 // one test: page 0 needs no mark. (The page test inline as well made the code larger again.) A compare-and-swap keeps
 // its own page's mark inline.
 [[gnu::noinline, gnu::cold]] static void rex_card_mark_g_(uint8_t* base_, u32 page) { rex_card_gen_(base_, page); }
+#if defined(REX_CARD_DIRECT)
+#define REX_CARD_RUN_DECL_G
+#define REX_CARD_RUN_G(ea) rex_card_direct_g_(base, (u32)(ea))
+#define REX_CARD_FLUSH_G() ((void)0)
+#if defined(REX_CARD_BIT_TEST)  // game-code idea 247
+#define REX_GUEST_CAS_RUN_G(ea, p, e, d) (rex_card_direct_g_(base, (u32)(ea)), REX_GUEST_CAS(p, e, d))
+#else
+#define REX_GUEST_CAS_RUN_G(ea, p, e, d) (rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif
+#else
 #define REX_CARD_RUN_DECL_G [[maybe_unused]] u32 rex_card_run_g = 0;
 #define REX_CARD_RUN_G(ea) ((void)(__builtin_expect((((u32)(ea)) >> 12) != rex_card_run_g, 0) ? \\
     ((rex_card_run_g ? rex_card_mark_g_(base, rex_card_run_g) : (void)0), rex_card_run_g = ((u32)(ea)) >> 12, 0) : 0))
 #define REX_CARD_FLUSH_G() ((void)(rex_card_run_g ? (rex_card_mark_g_(base, rex_card_run_g), rex_card_run_g = 0) : 0))
 #define REX_GUEST_CAS_RUN_G(ea, p, e, d) \\
     (REX_CARD_FLUSH_G(), rex_card_gen_(base, ((u32)(ea)) >> 12), REX_GUEST_CAS(p, e, d))
+#endif
 #else
 #define REX_GEN_CARD_RUNS_ON 0
 #define REX_CARD_RUN_DECL_G
@@ -225,7 +278,14 @@ def stack_ea(lines, k):
 STACK_DERIVED = os.environ.get('SASRT_CARDS_STACK_DERIVED', '1') != '0'
 REG_USE = re.compile(r'(?<![\w.])((?:ctx\.)?(?:l{1,2}_)?r\d+)\.(?:u32|s32|u64|s64)\b')
 STRAIGHT_END = re.compile(r'^loc_|\(ctx, base|REX_CALL|REX_LOOP_|REX_LR_|[{}]')
+# Port 973 (spacemarine-nx 5b0e4333): the register may be set to r1 itself (`mr r31, r1`: no constant), and a D-form store
+# (REX_STORE_D_*, BANJO_HOT_STORE_D_*: the base register is the first argument) through a register set that way on its
+# straight line is a stack store too, as an `ea` computed from it already was. SPACEMARINE_CARDS_DFORM_DERIVED=0: the
+# D-form stores keep the plain r1 test and the frame pointers (game-code idea 8), and R1_PLUS wants its constant, as
+# before. Only with STACK_DERIVED (SASRT_CARDS_STACK_DERIVED, on), whose scan it is.
+DFORM_DERIVED = os.environ.get('SPACEMARINE_CARDS_DFORM_DERIVED', '1') != '0'
 R1_PLUS = re.compile(r'\s*(?:ctx\.)?(?:l{1,2}_)?r1\.(?:s64|u64|u32|s32) \+ -?\d+\s*')
+R1_PLUS_OR_BARE = re.compile(r'\s*(?:ctx\.)?(?:l{1,2}_)?r1\.(?:s64|u64|u32|s32)(?:\s*\+\s*-?\d+)?\s*')
 
 
 # renut-ultimate (2026-12-09, game-code idea 8; docs/game-code-ideas.md): a function's frame pointer. A local register
@@ -335,7 +395,7 @@ def derived_from_r1(lines, j, expr):
             return False
         d = define.match(line)
         if d:
-            return R1_PLUS.fullmatch(d.group(1)) is not None
+            return (R1_PLUS_OR_BARE if DFORM_DERIVED else R1_PLUS).fullmatch(d.group(1)) is not None
         if other_write.search(line):
             return False  # written some other way: not known
     return False
@@ -421,7 +481,8 @@ def stack_arg(arg, lines, k):
     m = re.fullmatch(r'(r\d+)\.u32', arg)
     if m and frame_pointer(m.group(1), k):  # game-code idea 8
         return True
-    return bool(R1.search(arg))
+    # Port 973 (spacemarine-nx): a register set to r1 (plus a constant) earlier on the same straight line.
+    return bool(R1.search(arg)) or (DFORM_DERIVED and STACK_DERIVED and derived_from_r1(lines, k, arg))
 
 
 def call_end(line, open_paren):

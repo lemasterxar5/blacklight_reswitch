@@ -200,7 +200,7 @@ int ServeHead(PPCContext& ctx, uint8_t* base) {
   if (obj) {
     const uint32_t fn = LoadBe32(base, LoadBe32(base, obj) + 104);
     ctx.r3.u64 = obj;
-    rex::runtime::ResolveIndirectFunction(fn)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(fn), ctx, base);
   }
   __imp__sub_822E9A40(ctx, base);
   __imp__sub_822E9AD8(ctx, base);
@@ -215,7 +215,7 @@ bool ParallelMode(const uint8_t* base) {
 }
 void CallCs(void (*fn)(PPCContext&, uint8_t*), PPCContext& ctx, uint8_t* base, uint32_t cs) {
   ctx.r3.u64 = cs;
-  fn(ctx, base);
+  rex::ppc::CallGuest(fn, ctx, base);
 }
 void Yield0(PPCContext& ctx, uint8_t* base) {
   ctx.r3.u64 = 0;
@@ -425,7 +425,7 @@ REX_HOOK_RAW(sub_8226D648) {
   if (obj) {
     const uint32_t fn = LoadBe32(base, LoadBe32(base, obj) + 104);
     ctx.r3.u64 = obj;
-    rex::runtime::ResolveIndirectFunction(fn)(ctx, base);
+    rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(fn), ctx, base);
   }
   __imp__sub_822E9A40(ctx, base);
   __imp__sub_822E9AD8(ctx, base);
@@ -467,7 +467,7 @@ std::atomic<uint32_t> g_stream_busy_fixed{0};
 void CallVirtualAt(PPCContext& ctx, uint8_t* base, uint32_t obj, uint32_t slot) {
   const uint32_t fn = LoadBe32(base, LoadBe32(base, obj) + slot);
   ctx.r3.u64 = obj;
-  rex::runtime::ResolveIndirectFunction(fn)(ctx, base);
+  rex::ppc::CallGuest(rex::runtime::ResolveIndirectFunction(fn), ctx, base);
 }
 }  // namespace
 // The end of a request run by sub_82AE6210 (its recompiled code reaches it through the hook below, its hot copy

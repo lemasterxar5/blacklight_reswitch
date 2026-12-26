@@ -120,7 +120,7 @@ struct State {
     ctx.r3.u64 = dev;
     ctx.r4.u64 = s;
     ctx.r5.u64 = value;
-    fn(ctx, base);
+    rex::ppc::CallGuest(fn, ctx, base);
   }
   // The separate-Z filter block, the same on both paths.
   void ZFilters() {
@@ -585,7 +585,7 @@ void Run(PPCContext& ctx, uint8_t* base) {
   for (const auto& s : kStates) {
     if (m & s.bit) {
       ctx.r3.u64 = obj;
-      s.fn(ctx, base);
+      rex::ppc::CallGuest(s.fn, ctx, base);
     }
   }
 }
@@ -828,9 +828,9 @@ REXCVAR_DEFINE_BOOL(prototype_native_82A1DE90, true, "Prototype/Natives",
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REX_EXTERN(__imp__sub_82A1DE90);
-REX_EXTERN(sub_82A0FBB8);
+extern "C" REX_FUNC(sub_82A0FBB8);  // this file's hook: a plain call, not RexGuestCall's
 REX_EXTERN(sub_82A15700);
-REX_EXTERN(sub_82A140D0);
+extern "C" REX_FUNC(sub_82A140D0);  // this file's hook: a plain call, not RexGuestCall's
 REX_EXTERN(sub_82A6CDA8);
 REX_EXTERN(__imp__sub_82A1CB40);
 REX_EXTERN(sub_82A12750);
@@ -840,7 +840,7 @@ REX_EXTERN(sub_82A19FA8);
 namespace prototype_native::n82A1DE90 {
 void Virtual(PPCContext& ctx, uint8_t* base, uint32_t object, uint32_t slot) {
   ctx.r3.u64 = object;
-  NativeIndirect(base, L32(base, L32(base, object) + slot))(ctx, base);
+  rex::ppc::CallGuest(NativeIndirect(base, L32(base, L32(base, object) + slot)), ctx, base);
 }
 void Run(PPCContext& ctx, uint8_t* base) {
   const uint32_t sp = ctx.r1.u32, renderer = ctx.r3.u32, name = ctx.r4.u32, item = ctx.r5.u32;
@@ -1023,7 +1023,7 @@ void Walk(PPCContext& ctx, uint8_t* base, uint32_t list, uint32_t link, PPCFunc*
   while (node) {
     ctx.r3.u64 = node;
     ctx.f1.f64 = step;
-    tick(ctx, base);
+    rex::ppc::CallGuest(tick, ctx, base);
     ctx.r4.u64 = ctx.r3.u32 ? uint32_t(ctx.r3.u32 + link) : 0;
     ctx.r3.u64 = list;
     sub_82B00F00(ctx, base);
@@ -1081,7 +1081,7 @@ void Notify(PPCContext& ctx, uint8_t* base, uint32_t listener, uint32_t event) {
   const uint32_t fn = L32(base, vtable + 24);
   ctx.r9.u64 = vtable;
   ctx.r8.u64 = fn;
-  NativeIndirect(base, fn)(ctx, base);
+  rex::ppc::CallGuest(NativeIndirect(base, fn), ctx, base);
 }
 void Run(PPCContext& ctx, uint8_t* base) {
   const uint32_t sp = ctx.r1.u32, obj = ctx.r3.u32, event = ctx.r4.u32;
@@ -1294,7 +1294,7 @@ void Run(PPCContext& ctx, uint8_t* base) {
       const uint32_t fn = L32(base, vtable);
       ctx.r10.u64 = vtable;
       ctx.r9.u64 = fn;
-      NativeIndirect(base, fn)(ctx, base);
+      rex::ppc::CallGuest(NativeIndirect(base, fn), ctx, base);
     }
     if (channel == 0 && payload) {
       const uint32_t type = L32(base, payload);
@@ -1484,7 +1484,7 @@ REXCVAR_DEFINE_BOOL(prototype_native_82A0FBB8, true, "Prototype/Natives",
 
 REX_EXTERN(__imp__sub_82A0FBB8);
 REX_EXTERN(sub_828BC270);
-REX_EXTERN(sub_82A0F6F8);
+extern "C" REX_FUNC(sub_82A0F6F8);  // this file's hook: a plain call, not RexGuestCall's
 
 REX_HOOK_RAW(sub_82A0FBB8) {
   using prototype_native::L32;
@@ -1589,7 +1589,7 @@ REX_HOOK_RAW(sub_82ADDB08) {
     const uint32_t vt = L32(base, obj);
     const uint32_t fn = L32(base, vt + slot);
     ctx.ctr.u64 = fn;
-    NativeIndirect(base, fn)(ctx, base);
+    rex::ppc::CallGuest(NativeIndirect(base, fn), ctx, base);
   };
   ctx.r3.u64 = kLock;
   __imp__RtlEnterCriticalSection(ctx, base);

@@ -117,7 +117,7 @@ resolution on, not with these defaults.
   the stream's lock. Option `prototype_fix_stream_busy` (on). Part of it is a patch in the generated code
   (`sub_82AE6210`, `sub_82AE4EF8`).
 - **Renut base 736** and a new PGO profile.
-- **LSFG:** lower latency in 25 x2 and 20 x2 (the game's own frame limiter holds the rate, `prototype_lsfg_low_latency`,
+- **LSFG:** lower latency in 25 x2 and 20 x2 (the game's own frame limiter holds the rate, `renut_lsfg_low_latency`,
   on); the LSFG cache folder is shared with other LSFG ports (`sdmc:/config/lsfg/Cache/Deko3D` first).
 - **Less measuring:** the disc I/O accounting and its `[io]` report, the XMA audio cost meter and its `[xma]` report and
   the XMA frame cache report are off by default (`prototype_measurements`, false).

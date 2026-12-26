@@ -482,11 +482,20 @@ bool HostPathEntry::Truncate() {
     return true;
   }
 #endif
-  auto file = rex::filesystem::OpenFile(host_path_, "wb");
-  if (!file) {
-    return false;
+  auto file_handle = rex::filesystem::FileHandle::OpenExisting(
+      host_path_, FileAccess::kGenericWrite,
+      static_cast<HostPathDevice*>(device_)->allow_share_delete());
+  if (file_handle) {
+    if (!file_handle->SetLength(0)) {
+      return false;
+    }
+  } else {
+    auto file = rex::filesystem::OpenFile(host_path_, "wb");
+    if (!file) {
+      return false;
+    }
+    fclose(file);
   }
-  fclose(file);
   size_ = 0;
   allocation_size_ = 0;
   return true;
@@ -522,11 +531,16 @@ bool HostPathEntry::DeleteEntryInternal(Entry* entry) {
   if (entry->attributes() & kFileAttributeDirectory) {
     // Delete entire directory and contents.
     auto removed = std::filesystem::remove_all(full_path, ec);
-    return removed >= 1 && removed != static_cast<std::uintmax_t>(-1);
+    if (removed < 1 || removed == static_cast<std::uintmax_t>(-1)) {
+      return false;
+    }
   } else {
     // Delete file.
-    return !std::filesystem::is_directory(full_path, ec) && std::filesystem::remove(full_path, ec);
+    if (std::filesystem::is_directory(full_path, ec) || !std::filesystem::remove(full_path, ec)) {
+      return false;
+    }
   }
+  return std::filesystem::status(full_path, ec).type() == std::filesystem::file_type::not_found;
 }
 
 X_STATUS HostPathEntry::RenameEntryInternal(const std::vector<std::string_view>& path_parts) {
@@ -592,10 +606,24 @@ bool HostPathEntry::SetAttributes(uint64_t attributes) {
   return true;
 }
 
+// Port 548 (fnxf_xiii-2, 2026-11-18): the timestamps of an entry made from a quick listing (ListFilesQuick), from the
+// disk; a stat that fails leaves them 0, as the quick listing gave them.
+void HostPathEntry::LoadTimes() {
+  times_pending_ = false;
+  rex::filesystem::FileInfo info{};
+  if (rex::filesystem::GetInfo(host_path_, &info)) {
+    create_timestamp_ = info.create_timestamp;
+    access_timestamp_ = info.access_timestamp;
+    write_timestamp_ = info.write_timestamp;
+  }
+}
+
 bool HostPathEntry::SetCreateTimestamp(uint64_t timestamp) {
   if (device_->is_read_only()) {
     return false;
   }
+  if (times_pending_)
+    LoadTimes();  // port 548: the others from the disk first
   create_timestamp_ = timestamp;
   return true;
 }
@@ -604,6 +632,8 @@ bool HostPathEntry::SetAccessTimestamp(uint64_t timestamp) {
   if (device_->is_read_only()) {
     return false;
   }
+  if (times_pending_)
+    LoadTimes();  // port 548
   access_timestamp_ = timestamp;
   return true;
 }
@@ -612,6 +642,8 @@ bool HostPathEntry::SetWriteTimestamp(uint64_t timestamp) {
   if (device_->is_read_only()) {
     return false;
   }
+  if (times_pending_)
+    LoadTimes();  // port 548
   write_timestamp_ = timestamp;
   return true;
 }

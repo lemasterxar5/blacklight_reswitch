@@ -380,9 +380,18 @@ void NvStressMain(int seconds, int live, bool image) {
 
 }  // namespace
 
+#if defined(PROTOTYPE_HEAP_TRACE)  // prototype-nx (2026-12-26): prototype_heap_trace.cpp, a test build
+uintptr_t PrototypeHeapTraceSite(uintptr_t ra);
+void PrototypeHeapTraceStart();
+#endif
+
 namespace blur::small_alloc {
 
 void Enable() {
+#if defined(PROTOTYPE_HEAP_TRACE)
+  PrototypeHeapTraceStart();
+  return;  // no arena: its blocks would not be seen
+#endif
   // blur-nx (2026-11-23, port 284): blur_nv_stress_s, first (the arena below returns early when off).
   static bool nv_stressed = false;
   if (REXCVAR_GET(blur_nv_stress_s) > 0 && !nv_stressed) {
@@ -479,12 +488,24 @@ void* operator new(std::size_t n) {
   if (void* p = SmallNew(n)) return p;
   if (ssasr_alloc_census::g_on.load(std::memory_order_relaxed)) [[unlikely]]
     ssasr_alloc_census::Note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), n);
+#if defined(PROTOTYPE_HEAP_TRACE)
+  const uintptr_t was = PrototypeHeapTraceSite(reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+  void* const traced = SystemNew(n);
+  PrototypeHeapTraceSite(was);
+  return traced;
+#endif
   return SystemNew(n);
 }
 void* operator new[](std::size_t n) {
   if (void* p = SmallNew(n)) return p;
   if (ssasr_alloc_census::g_on.load(std::memory_order_relaxed)) [[unlikely]]
     ssasr_alloc_census::Note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), n);
+#if defined(PROTOTYPE_HEAP_TRACE)
+  const uintptr_t was = PrototypeHeapTraceSite(reinterpret_cast<uintptr_t>(__builtin_return_address(0)));
+  void* const traced = SystemNew(n);
+  PrototypeHeapTraceSite(was);
+  return traced;
+#endif
   return SystemNew(n);
 }
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept {

@@ -9,7 +9,8 @@ the whole block into a new session. For a new port with no project yet, use
 
 A port that has already been rebased (its `docs\ultimate-sync.md` names the base commit it is at) does not need this
 prompt again: it takes the base's later ports with `tools/ult_port_sync.py --range <that commit>..<base commit>`
-([building.md](building.md), section 7).
+([building.md](building.md), section 7). **All of them, up to the base's newest commit:** no port is left out because it
+does not look important, and `--skip` is not for that.
 
 | Placeholder | What it is | Example (sa2-nx, Sonic Adventure 2) |
 |---|---|---|
@@ -42,6 +43,23 @@ sync tool. Then do the not-exact code generation work: run every census, and tur
 censuses clear. Our primary objective is the Switch port; the PC port is the intermediary step and the census machine.
 Work uninterrupted without stopping to ask me anything: make sensible decisions, write them down, and keep going. Do
 the work in this main session (no subagents). When the work below is done, report (the end of this prompt).
+
+TAKE EVERY COMMIT OF THE ULTIMATE BASE. Merge everything, from its first commit to its newest one, even what does not
+look important. This is a rule, not a suggestion:
+- Never pick among the base's commits. A fix for another game, a tool, a test, a document, a switch that is off, a change of
+  a few lines, something that "does not apply to this game" or "brings nothing here": all of it comes in. Later commits
+  build on earlier ones, and what looks unimportant is often what keeps another part right.
+- Never leave one out because it conflicts, because it is large, or because the original project has its own form of it.
+  Resolve the conflict, with the base's form winning (the method below).
+- What this game does not want is turned off with its key in this game's own toml, or its build option, with the reason in
+  docs\<SHORT>-ultimate-notes.md. It is never removed or left unmerged.
+- The only files of the base that stay behind are Beautiful Katamari's own data, which step 1 lists by name. They hold another
+  game's addresses.
+- Look at the base again before you finish: if it has new commits, take those too, all of them.
+- Prove it at the end: for every file the base tracks, `git diff` between the base's newest commit and your branch must be
+  empty, or be a change you can name (a graft, this game's lines in a shared file, Katamari's data gone). List those files
+  in docs\ultimate-sync.md with the base commit. A file of the base that is missing or older without such a reason is a
+  mistake: fix it before you report.
 
 The method: a full rebase, not a merge
 - The new branch starts as the ultimate base's whole tree: its SDK, its renderer, its tools, its build, its docs. That
@@ -117,10 +135,15 @@ The work, in order
         behind with the reason.
    - The original project's work since the point the base last took anything from it: each piece sorted the same way.
    - The base's Katamari layer, which goes: app\src\katamari_keys.cpp and its hooks, the Katamari lists and natives,
-     pgo\ and pgo-inplace\, its tomls and tools\make_katamari_tomls.py, dist\switch\katamari-nx, its DLC pack list, its
-     shader file records.
+     game-code batch 1's lists from Katamari's runs (app\indirect_promotions.txt, app\indirect_no_cache.txt,
+     app\config\hot_edges.txt and hot_functions.txt, app\src\cpu\hot\localized*.txt, out\hot_insns.json and
+     hot_entries.json; tools\ult_port_sync.py skips them since port 716), batch 3's rules of the memory predictor
+     (docs\memory-predictor.md; app\src\cpu\hot\prefetch_ahead.txt and silent_stores.txt, skipped too: never merge them, keep the
+     port's own files whole; pgr3-nx's three-way merge of its list wrote conflict markers into it that its script counted as none), pgo\ and pgo-inplace\, its tomls and
+     tools\make_katamari_tomls.py, dist\switch\katamari-nx, its DLC pack list, its shader file records.
    Record the base commit the branch starts from (docs\ultimate-sync.md): later base ports come in with
-   tools\ult_port_sync.py --range <that commit>..<base commit>.
+   tools\ult_port_sync.py --range <that commit>..<base commit>, every one of them, without --skip. The tool leaves out docs\
+   and lists conflicts and per-XDK files: copy the documents and finish the listed files by hand, all of them.
    The player's install (<PLAYER_FILES>) must keep working: keep the folder, the NRO's name and the toml's name. The
    base's keys have other names (banjo_*, blur_*, sasrt_*, ...): list each key of the last release, its base
    equivalent, and what the rebased build does with the old line (reads it, or ignores it with a log line). Write the
@@ -132,7 +155,9 @@ The work, in order
    see every module, and that the cross-module calls still resolve.
 3. Code generation and the PC port: tools\codegen.ps1 with the game's manifest and config (on a new tree it also writes
    app\generated\rexglue.cmake, which the PC build's configure includes), then python tools\post_codegen.py in full (a run whose generator says "up to date" writes nothing: use rexglue codegen
-   --ignore-stamp when the generated text must be fresh). PC build, to gameplay with the title update and DLC. Fix
+   --ignore-stamp when the generated text must be fresh; for the tree a release is built from, one such run and then
+   post_codegen.py once: a second post_codegen.py run on the same tree makes slightly more cautious code, and before
+   port 739 could lose the guest stack pointer in a machine copy). PC build, to gameplay with the title update and DLC. Fix
    what stops it; record each fix in docs\<SHORT>-ultimate-notes.md. Then tools\run_pc_verify.ps1 on the machine
    copies: 0 differences. Then python tools\built_ptr_scan.py (port 191): every code address the game builds in code
    that no translated function starts at is a callback that stops the game the first time it runs; register each real
@@ -143,9 +168,15 @@ The work, in order
    SASRT_REG_LIVENESS_HOOKS_ABI=0 for a vector hit) and write down why. If the game has a setjmp / longjmp pair, check that the machine
    copies keep it working.
 5. The Switch build and Ryujinx: the NRO with the game's shader package (tools\switch_shaders.ps1, the DKSH cache with
-   tools\deko3d_variant_cache.py), run with tools\run_ryujinx.ps1 and <RYU_NEW>, to gameplay, captures every 15 s, the
+   tools\deko3d_variant_cache.py; for a release, from the console's own pipeline_list.bin, deko3d_variants.txt and log: one from an
+   emulator race had 699 of the 906 variants PGR3's console drew in the same race, nearly all the rest another on/off constant; since port 794
+   with `--raw-inputs LIST` from a list this build wrote, and the shader package made again with the new passes: one from before the port
+   works but has none of its GPU gains), run with tools\run_ryujinx.ps1 and <RYU_NEW>, to gameplay, captures every 15 s, the
    verify keys on. The picture must match the reference build's (the same scenes, and the PC build): every difference
-   found in a RenderDoc capture first. A game that runs per frame slows down at a lower frame rate: compare its scenes
+   found in a RenderDoc capture first. Grep the codegen's log for "WARNING unhooked_d3d_check" (port 772): a
+   D3DVertexDeclaration_GetDeclaration the game links has to be bound by the port, and a hook added needs
+   tools/post_codegen.py again (the callers' calls are direct). When a hook is suspected, a build with RENUT_HOOK_BISECT=ON (CMake) switches
+   single hooks off by key (renut_hooks_off, renut_hooks_only): halve the list. A game that runs per frame slows down at a lower frame rate: compare its scenes
    by frame, not by time. The base's off-by-default.md section 1 keys: turn one on in the game's toml only after its
    own A/B shows the same fault. Keys the last release had on and the base has off, and fixes the original project
    made for its own scenes: check each against the base's form, one by one. The base's rule: a key that breaks any
@@ -159,11 +190,62 @@ The work, in order
    docs\<SHORT>-near-exact.md. Then build with the cleared ones on, PC verify (0 differences), Ryujinx to gameplay (the
    same picture), and leave the console measurement (an in-run A/B or ABBA order, my word) as a next step. Where the
    original project already made a not-exact choice of its own, its evidence counts: write it next to the census.
-   a. CG-13 (BLUR_FPCR_ONE_MODE: ON in the Switch build, OFF on the PC so the census can count). Run
-      tools\cg13_census.ps1 -Seconds 300 in each of those scenes. 0 in every window: keep it on. Any count: the script
-      lists the sites (tools\census_sites.py --denormal); look at what each computes. A value decaying to zero is
-      harmless; a division or normalisation of it, a guard against zero, or a physics step that depends on it is not.
-      If one matters, the Switch build gets -DBLUR_FPCR_ONE_MODE=OFF (tell me in the report).
+   a. CG-13 (BLUR_FPCR_ONE_MODE: ON in the Switch build, OFF on the PC so the census can count), in the one census run
+      that takes the rest too. Run `tools\cg13_census.ps1 -Seconds 300 -Extra "--ssasr_renut_host50_census=true
+      --ssasr_submit_worker=true --banjo_renut_snapshot_deltas_verify=true --renut_delta_layout_guard_looks=32
+      --audio_channel_census=true --banjo_diag_indirect_census=<WORKTREE>\out\indirect_<scene>.txt"` in each of those
+      scenes (a census file a scene). 0 in every window: keep it on. Any count: the script lists the sites
+      (tools\census_sites.py --denormal); look at what each computes. A value decaying to zero is harmless; a division
+      or normalisation of it, a guard against zero, or a physics step that depends on it is not. If one matters, the
+      Switch build gets -DBLUR_FPCR_ONE_MODE=OFF (tell me in the report).
+      Read the same logs for the rest now, and write each in the table; the items below decide from these numbers and
+      build only what a census build or a guard has to add:
+      - b's "[census] near-exact (cumulative)" line, and the r1 mirror line ("[verify] r1 mirror checked after N
+        calls ... 0 differences": the forms this build has; c's BLUR_NX_R1_ASSUME is checked again with it on);
+      - "[census] ssasr non-exact": i's single operations with an input that is not a single (how far the relaxed
+        result lands) and j's denormal singles through float copies;
+      - the delta chain's chunks: "delta layout guard ... retired" (an error line stops the work here: step 5's
+        device layout), the snapshot verify ("verify: N draws checked, 0 differ"), the "N18 census" (no staged draw
+        with a state tag means no tag narrowing) and the capture pool's line;
+      - "stack forwards ... checked against the real load: N; 0 differences" (SSASR_CALL_RELOADS is checked again with
+        it on), and the indirect call census: `python tools\indirect_promotions.py --census <every scene's file>
+        --gen app\generated` makes this game's app\indirect_promotions.txt again (against the original project's
+        list: the rebased code's call sites), and `python tools\indirect_no_cache.py <file> --out
+        app\indirect_no_cache.txt` its polymorphic sites (game-code idea 72);
+      - "[audio] channels with sound" (step 5's stereo check);
+      - the threading keys (ports 401-404): the script's "Threading keys" line (handle lookups, critical-section
+        waits, mutant waits, PulseEvent and SignalObjectAndWait on an event); l turns on each whose census is fine.
+      - the lines of ports 413-459 (the fast path's epoch raises, the index-list cuts, the four-slot fallback, the
+        lock checks, the record heap): m reads them, with the merged loads' own check run.
+      The submit worker is on for these runs only, for the N18 line; they are censuses, not speed measurements. The
+      census build runs at about a tenth of the plain build's speed (Beautiful Katamari: some 150 draws a second, a
+      white loading screen still at 77 s), so the guard gets 32 looks and the input script's presses come later than
+      in a plain run. Beautiful Katamari's run of it (2026-11-28, 300 s): CG-13 0 in 26 windows, denormal singles 0,
+      17,120 of 31.6 M single operations with a non-single input, the guard retired after 32 looks (188 changed
+      groups, all marked), the verify 0 of 1,472 draws differ, no state-tagged staged draw, FL FR C filled, the r1
+      mirror 0 differences in 21.5 M calls, 860,933 stack forwards with 0 differences.
+      What game-code batches 4 and 6 take for granted, looked at once in this game: a PC build with CMake
+      RENUT_LATE_FORMS_CHECK=ON through <CENSUS_SCENES>. The line wanted, every 30 seconds: "[late forms] compared so far: ...;
+      0 differences", with both counts above zero (before port 789 the PC build compared no stack vector and was silent: a run
+      made then proves nothing, do it again). Any other "[late forms]" line names the switch to turn OFF for this game
+      (RENUT_STACK_RANGE, RENUT_CARD_BIT_TEST, RENUT_STACK_VECTORS), after a look at why. After every Switch
+      build `python tools\fixed_ctx_check.py app\out\switch\renut` has to say 0 and 0, and once a Switch build with
+      RENUT_FIXED_CTX_CHECK=ON is played through menus and gameplay (Ryujinx will do): a "[fixed ctx]" line names a game function that
+      host code entered without setting x27, always a call through a PPCFunc pointer of the port's own: write
+      rex::ppc::CallGuest(function, ctx, base) there. Calls by name need nothing (sdk\include\rex\ppc\fixed_ctx.h).
+      A port whose executable holds a second program that was built without this: --leave-out with its address range.
+      "reference is ambiguous" in a Switch build: a game function is declared both in an unnamed namespace (REX_IMPORT) and at
+      file scope (a hook). Its name is an object now, no longer one extern "C" function: move the REX_IMPORT out to file scope.
+      The poison run of this step covers idea 271 too (an argument register that the last call destroyed is not handed to the next
+      call through a pointer): if the game breaks there and not with RENUT_LIVENESS_LEFTOVERS=0 in the environment of
+      tools\post_codegen.py, keep that for this port.
+      Sound that loops: look at the "[xma] split" line in the heaviest scene. If the decoder takes more than a tenth of a core,
+      banjo_xma_frame_cache = true (the base's default; Katamari's toml, which older ports copied, has false) and banjo_xma_frame_cache_mb = 128:
+      it took Project Gotham Racing 3's from 0.9 of a core to 0.08.
+      Not in this run, as each changes what runs or needs its own build: the stale-read and memo censuses (one PC
+      census build can carry both, SSASR_STALE_CENSUS=ON and SSASR_MEMO_CENSUS=ON); the guard races (d, h, and i's
+      SSASR_GUARD_RELAXED_FLAGS, a guard build of its own so its differences are the flags' alone); the poison race
+      (k); the guard on ARM (Ryujinx); sasrt_test_vmx_fuzz; audio_speaker_config = 1.
    b. BLUR_NEAR_EXACT (CMake, off; port 140, blur-nx's): the "[census] near-exact (cumulative)" line counts each:
       #1 signalling NaNs at float copy stores (REX_NX_SNAN_PASS), #2 NaNs into float-to-integer conversions
       (REX_NX_FCTI_NO_NAN), #17 divisions by zero and INT_MIN / -1 (REX_NX_DIV_NO_CHECK), #41 float compares with a NaN
@@ -244,6 +326,101 @@ The work, in order
    differences, counts showing it was reached; a guard build with banjo_hot_poison_dead on). The original project's
    hand-written natives are grafted only where the base's machine copies do not already cover them, each checked
    against the generated code.
+   - Then take every native the library has for this game: natives/ holds the hand-written natives of every port so far,
+     and the aim is to use as many of them as possible. `python tools\natives_find.py out\renut_image.bin --xdk <build>
+     --csv out\natives_found.csv` lists each one whose original function is in this game's code, with its address here.
+     Put in every match the port does not have yet, then adapt the C runtime, Direct3D and XAudio2 natives it lists as
+     "not matched, nearest". They need no console profile first; each goes in the way natives/README.md says, verified as
+     above, and comes out if a check fails or a console A/B shows it slower. Report how many the library offered, how
+     many went in and why each of the others did not. (The user, 2026-12-12.)
+   - Short of the target frame rate on the console: when a console test shows the game below its target frame rate,
+     write new hand-written natives too (the grafted ones count), from that console profile and past optimising-
+     functions.md's gate, for the hot functions of the game thread that limits the frame, until at least 10 % of that
+     thread's CPU time on the console is in native functions: `python tools\profile_by_thread.py PROFILE ELF`, that
+     thread's samples in the hand-written natives (hand.txt's functions) against all of its samples. Each one verified
+     as above and kept only after a console A/B; measure the share again from a new console profile after each batch.
+     (The user, 2026-12-11.)
+   - The fourth core, when the port has it and a second heavy game thread limits the frame: `switch_thread_cores =
+     "<its name>=0xF@3"` (every core, the fourth preferred), never that core alone, and `switch_overlay_own_thread = true` beside it
+     (docs/xdk-notes.md, XDK 2.0.2135; port 758, off by default: 25.0 -> 27.7 fps in NFSMW). Console A/B, two runs of each.
+   - This game's memory predictor: its prefetch rules and the run-ahead helper's rules, both made with the
+     predictor (the user, 2026-12-18). Read docs/memory-predictor.md and do its "Making a game's rules", "Fitting it to a
+     game's patterns" and "Checking on the console", step by step; the commands are there. Game code waits for memory
+     for a good part of its time on the Switch (the main thread of Katamari 43 %, of PGR4 26 %: the most there is to win),
+     and the predictor asks for the data before the game does: Katamari's main thread -28 % with batch 3, most of it from
+     this. Each game needs its own rules, found on the PC by a search, and the predictor itself fitted to its code:
+     - First delete app/src/cpu/hot/prefetch_ahead.txt and silent_stores.txt: the base's are addresses in Beautiful Katamari's code.
+     - And app/src/cpu/hot/banjo_hot_opt.inc (port 800: Katamari's job-thread roots at -O2; tools/ult_port_sync.py skips it): delete it
+       or build with RENUT_HOT_OPT_ROOTS=OFF. Making the game's own list (docs/porting-a-360-game-prompt.md's "hot code's compile options")
+       is OPTIONAL: ask the user first whether they want it. The
+       hot units stay at the base's -O3: -O2 for all of them, and the other flag sets tried, were slower on the console.
+     - Once the game plays on the PC: record three busy places with a -DRENUT_MISS_CENSUS=ON build, look at the share
+       each thread waits (`python tools/miss_left.py` without --rules), run the search on them, then post_codegen and the Switch
+       build. The first search takes about an hour, nearly all of it the machine's.
+     - The trail (port 779) needs no pattern at all: the game's threads write down where they are, and a helper thread on a free core
+       fetches what came next the last time round (Katamari's main thread 7 to 9 % faster with ports 774 to 791; this one's first form alone 4.9 %). Give it this game's loads: with
+       the recordings `python tools/trail_tune.py` (the guide's step 8; never with --fans: slower on the console), or at once from the recorder's live list with --census, before any
+       search. In the console log "[trail]" names the threads it follows and how many visits came as the last time: under half, or a
+       helper that finds no free core, and it gives little. Measure with `memory_trail = false` against it in one build: the model has been wrong
+       about a whole list (port 790), so no list goes into a release that the console has not timed. PGR3 learnt its main thread's order
+       100 % and its main thread still took 2.4 % more CPU a frame with the trail (pgr3-nx, 2026-12-15). Since port 793 the helper times its
+       own asks on the console every five minutes and stops for a thread they do not make faster: the log's "[trail] judged" lines say what it
+       found for each thread. They are a hint for the list, not its timing: a list whose threads are all judged off costs the trail's loads
+       for nothing (0.27 ms of PGR3's 21 a frame); take its loads out.
+       And look at the profile's line "look-aheads' reads ... could not be made": a function it names by the hundred has a rule that follows
+       garbage. Take that rule out: the Switch steps over it at a price, Ryujinx ends the game with "Invalid memory access" (port 791).
+     - The run-ahead helper's rules (T14, port 908; on by default, the user 2026-12-18): make them with the predictor, as the
+       prefetch rules above. `python tools/runahead_rules.py --gen app/generated --waits miss_left.txt > run_rules.txt` (miss_left.txt:
+       `tools/miss_left.py`'s output on this game's miss recordings) finds every load that walks an array of pointers in a loop and ranks
+       them by the waits behind them; append its lines (64 at most) to app/src/cpu/hot/prefetch_ahead.txt. A game without `run` rules has
+       no helper. On the console the log's "[runahead] rule N ...: X % found an object" lines say which pay; the helper leaves a rule under
+       10 % alone by itself (memory_runahead_auto_drop): take those out of the file, the posts still cost. Time the whole with the in-run
+       A/B 660 in one build with CMake RENUT_RUNAHEAD_AB_POSTS (posts and asks against nothing): Beautiful Katamari, 39 rules, main
+       -2.6 %, the helper 3.4 % of core 3. Make the rules before the PGO training build: they change the code.
+     - Look at the pictures of every emulator run before it counts as a test: Katamari's sat in the save menu for a day, and a crash 150 s into
+       the first demo went unseen (port 791). Let an attract loop play by itself, without scripted presses, if the game has one.
+     - Where a thread's time goes (port 795, pgr3-nx's tools): `python tools/profile_run_breakdown.py RUN ELF OUT.md` (CPU by core, thread, kind of
+       code and function), `tools/profile_insmix.py` (the kinds of instruction a thread's samples land on in the recompiled code) and
+       `tools/profile_load_chains.py` (where each sampled load's address came from: a chain of loads, a context or stack reload); `--syms`
+       with the build's nm list for a stripped ELF. Katamari's main thread: 57 % of its recompiled samples on loads, 9 % on prefetches.
+     - What the prefetches cost: a console profile of a busy place with the stack sampler on, then `python tools/prefetch_price.py` (port 786). Over
+       some 2 % of a thread at prefetches, look at the rules of the functions it names, and time a build without them. A hint, no verdict: in
+       Katamari the rules it blamed were worth 10 % of the main thread (port 790). Rules searched with a base between ports 786 and 789
+       (the model then charged too much for a prefetch): search them again.
+     - The draw runs (port 782): in the console log's 10 s line "ring draw runs (A/B 530)" must count the race's or the level's draws. "0 runs of
+       0 draws" there means the game draws from a thread the base does not follow: find out why before any other render-thread work. The same
+       report's "conversions handed to the ring cleaner" (port 780) must not be 0 in a game with dynamic vertices; if core 2 is the game's
+       busiest, measure A/B 413 and 421 before shipping them on.
+     - Then edit the predictor to fit this game: the search alone is not enough (the user, 2026-12-13). Its kinds of rule were made for
+       Katamari's code patterns, and this game walks its data its own way. `python tools/miss_left.py` lists what the limiting thread
+       still waits for and the pattern behind each wait. Read those functions, change or add kinds of rule that match them
+       (tools/prefetch_ahead.py, miss_replay.cpp and prefetch_tune.py, each with its test), search again, and repeat until as many
+       waits as possible are gone: the guide's "Fitting it to a game's patterns" has the table of patterns, the steps and when to stop.
+     - Keep the rules, and each new kind, only if a console A/B, two runs of each build, shows the limiting thread's CPU time over the
+       whole scene falling by more than two runs of one build differ. A kind that works goes to the base with its test.
+   - Game-code batch 1's per-game data (docs/game-code-ideas.md; its ideas are on in the base and read these
+     files, each optional: without one its ideas change nothing). Make each from this game's own runs:
+     - The counted run: a PC run of the scenes this port measures with `--banjo_hot_count=true`, then
+       `python tools/hot_insns.py` (out/hot_insns.json and out/hot_entries.json: ideas 113 and 117) before the next
+       post_codegen, and again after every change to the copies (the counts belong to the copies' block maps).
+     - The indirect calls, refilled: a census (step 6 a's --banjo_diag_indirect_census) of the build that
+       already has the promotions sees only their misses, so merge, never replace:
+       `python tools/indirect_promotions.py --census <file> --gen app/generated --min-single 90 --merge
+       app/indirect_promotions.txt --out app/indirect_promotions.txt` (ideas 74, 112, 128: every old promotion
+       stays), and `python tools/indirect_no_cache.py <file> --out app/indirect_no_cache.txt` (idea 72: the
+       polymorphic sites without the one-entry cache).
+     - From a console PGO run (the .gcda files in pgo-inplace/, step 9's instrumented build):
+       `python tools/pgo_hot_edges.py pgo-inplace --out app/config/hot_edges.txt` (idea 71: the busy leaves copied
+       into their callers), `python tools/hot_layout.py --make-list-pgo pgo-inplace --out
+       app/config/hot_functions.txt` (idea 67: the generated functions the run entered, together), and
+       `python tools/switch_hot_bulk.py --pgo pgo-inplace --write app/src/cpu/hot/localized_bulk.txt --merge`
+       (ideas 23-25, 121, 139: callers of copies, busy functions still without one). post_codegen reads
+       pgo-inplace/ itself (idea 25's cold copies, idea 95's closure order). Each of these changes the generated
+       code, so the training run a release ships with comes after them (step 9).
+     - After each: the PC verify and poison runs, tools/tests/localize_inlined_cap_test.py, and the Switch build's
+       time (minutes; hours mean members inlined inside members multiplied: game-code-ideas.md's "Bugs").
+       Batch 1's four measured-slower parts stay off (ideas 70, 98, 127, 142: docs/off-by-default.md section 18)
+       unless this game's own console A/B says otherwise.
 8. Smaller game files, if the last release has not done them: the movies to H.265 and the audio to Opus
    (docs/media-compression.md, all of it, before any code). Each re-encode is a stand-in, NAME.x, that the SDK shows to
    the game as NAME: the same size, every header, index and table byte as the game reads it, only the picture or sound
@@ -265,10 +442,15 @@ The work, in order
      never committed, uploaded or shared. Record each kind's size before and after, and the decode's cost.
 9. PGO + LTO: the original project's profile does not fit the new code (and a compile-time switch from step 6 needs a
    new one too). Leave the tree ready for an instrumented build and my console session (building.md), and say so.
+   Before a release goes on GitHub, remind me of this step (Rules).
+   The instrumented and the optimised build need their sources at the same path (docs\building.md, section 4): built on
+   another PC or in another folder, the profile is dropped without a word. Run tools\pgo_profile_check.py on the
+   optimised build.
 10. A package for my console, built and checked in Ryujinx:
    - the NRO in the same folder and under the same name as the last release (<PLAYER_FILES>), so a player's install
      keeps working
-   - the toml with the shipped settings, a play toml with the diagnostics off, an A/B toml with 30 s halves and a
+   - the toml with the shipped settings (prototype_report_seconds = 0 for players: no 10 s report, which the game
+     thread builds), a play toml with the diagnostics off, an A/B toml with 30 s halves and a
      do-nothing control target
    - the ELF and a source snapshot, so a console profile maps to source lines
    - notes on what to test on the console (the last release against the rebased build, ABBA order) and how to turn on
@@ -309,7 +491,19 @@ Rules
 - Keep docs\ultimate-rebase-plan.md, docs\<SHORT>-ultimate-notes.md, docs\<SHORT>-near-exact.md and a progress log
   current as you go, so the final summary is accurate.
 
+Staying in step with the base, every 2 days (the base and these two prompts keep changing; this keeps every port current
+without anyone having to remember):
+- Once the rebased branch builds and runs, set a recurring timer that brings this session back every 2 days: ask me to create a
+  scheduled task ("every 2 days at 09:00: sync <SHORT> with the ultimate base"), or, while the session stays open, a
+  loop with that interval. Write the timer down in docs/<SHORT>-notes.md so a later session keeps it.
+- Each time it fires, follow docs/syncing-a-port-prompt.md with this port's names filled in: take every base commit
+  since the one in docs/ultimate-sync.md (tools/ult_port_sync.py --range, all of them), do the steps the base's prompts
+  gained since then, regenerate and rebuild what the changes need, check on the PC and in the emulator, record it in
+  docs/ultimate-sync.md, and tell me in one short message. Console steps wait for my word. No push without my say.
+
 When done, report:
+- the base commit the branch is at, that it is the base's newest, and the result of the check above: every commit taken, and
+  each file of the base that differs, with its reason
 - what works on the PC, in the emulator, and in the package, against the last release
 - the inventory's outcome: what was grafted from the original project, what the base already had (in which form), what
   was left behind and why

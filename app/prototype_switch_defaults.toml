@@ -82,9 +82,9 @@ thread_signal_skip_idle = true
 # With one wake per count the stall watch found releases made after threads blocked on 0xf8000070 / 0xf8000054 /
 # 0xf800003c and none of them woken: the game stopped, the GPU went idle.
 thread_semaphore_wake_one = false
-# prototype-nx (2026-11-28, run9 GPU rewrites 2 and 3): the 32-GPR cap for the heaviest pixel shader (1589F7235E8D9A9B,
-# 33 GPRs; tools/gpr32_shaders.txt) and the pixel shaders without Renut's early alpha test (the same pixels both)
-banjo_deko3d_gpr32 = true
+# prototype-nx (2026-11-28, run9 GPU rewrite 3): the pixel shaders without Renut's early alpha test (the same pixels).
+# (2026-12-26: "banjo_deko3d_gpr32 = true" stood here too. The key is set again below, and a key set twice is a TOML
+# error: the runtime ignored this whole file, in every release up to 1.2.1. The configure stops on one now.)
 vivapinata_shader_noearly = true
 # prototype-nx (2026-11-28, Renut): CaptureDelta, the game thread's heaviest Renut function in run9, finished on a
 # submit worker (exact: the same captures in the same order)
@@ -264,3 +264,5 @@ prototype_crowd_density = 50
 input_xbox_layout = false
 # The game menu's buttons: L + R + (-) (the user, 2026-12-08).
 input_menu_combo = "L+R+MINUS"
+# The 10 s reports: off in a release (the base has them on since the sync of 2026-12-26).
+prototype_report_seconds = 0
