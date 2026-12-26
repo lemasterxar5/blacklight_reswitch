@@ -62,11 +62,18 @@ because its uam had no patch 14; it has it now, so the tag is the base's `bnx7`.
 compiled during play. From the console's own pipeline list and log:
 
 ```
-python tools/deko3d_variant_cache.py --generic --list <pipeline_list.bin> --raw-inputs <pipeline_list.bin> --runtime-log <renut_NNN.log>
+# the shaders the NRO holds: the translated ones, with tools/hand_shaders in place of the same names
+cp -r out/deko3d_shaders/glsl_opt out/deko3d_shaders/glsl_ship
+cp tools/hand_shaders/*.glsl out/deko3d_shaders/glsl_ship/
+python tools/deko3d_variant_cache.py --generic --glsl out/deko3d_shaders/glsl_ship --list <pipeline_list.bin> --raw-inputs <pipeline_list.bin> --runtime-log <renut_NNN.log>
 python tools/deko3d_cache_index.py out/deko3d_shaders/deko3d_shaders.bin
 ```
 
 `--raw-inputs` is needed: without it 215 of the 391 variants its log names are missing, with it 52, which the log adds.
+
+`--glsl` is needed too: `deko3d_shader_package.py` puts the 14 hand-written shaders of `tools/hand_shaders` into the NRO,
+the cache tool's default folder has the translated ones. The first cache of this sync was made without it, so the console
+compiled those 14 during play. If the tool prints "without their GLSL (another shader package)", the folder is wrong.
 
 ### Keys
 
@@ -85,7 +92,15 @@ base).
   the training and 75 are not in it (textures.cpp 134 and 18 of 349, queued.cpp 172 and 35 of 182). Those are built
   without their counts, so the renderer may be slower than it could be: train again (docs/building.md, section 4).
 - **One 15 minute console session** (handheld, frame generation on), before the shader cache fix above: no crash. The free
-  memory fell from 1783 MB to 1631 once loaded and stood at 1493-1600 after it, without the steady loss of 1.2.1; far
-  shorter than the 43 minutes 1.2.1 took to end, so the leak is not proven gone. Speed was not compared: another crowd
+  memory fell from 1783 MB to 1631 once loaded and stood at 1493-1600 after it. Speed was not compared: another crowd
   density, other places, shaders compiled during play.
-- **The build with the shader cache fix has not been played yet.** The checks above were run again on it, with the same results.
+- **A second one of 14 minutes** (crowd density 25 %), with a new shader cache: no crash, "smooth" to the player. 70 draws
+  waited for a compile (327 in the first): 11 on the hand-written shaders above, 59 on vertex shader variants no list
+  had, most of them in one stretch of 90 seconds with pauses of up to 3.4 s. The next cache holds all of them; a place
+  nobody has played yet can still compile.
+- **A third one of 35 minutes** (3 of them asleep or at HOME; crowd density 25 to 100 %), with that cache: no crash. None of
+  the 129 variants the console compiled was in the cache: new places. 65 draws waited, the longest pause 4.8 s. The
+  release's cache has these too; that last file has not been played.
+- **The leak is not shown to be fixed.** At 14 minutes the third session had 865 MB of heap free, 1.2.1 had 843 at 13. The
+  log names no free memory after that; the governor's low mark (256 MB) was not reached in 32 minutes awake, 1.2.1
+  reached it at 36 and ended at 46.

@@ -108,6 +108,15 @@ closes; the rest change at once.
 The [performance figures](#performance-at-stock-clocks) above were measured with 2x MSAA and handheld dynamic
 resolution on, not with these defaults.
 
+## What's new in 1.3.0
+
+- **Renut base 987:** the port is level with the ultimate base at 5c5e409a (docs/ultimate-sync.md).
+- **Built-in settings read again:** a setting written twice made 1.2.1 ignore the whole built-in settings file.
+- **Session leaks fixed:** the base's fixes for the `ts` and `clkrst` system sessions.
+- **New shader cache:** `renut.nro` and both `deko3d_shaders` files must be updated together. With an older cache every
+  shader is compiled during play, which stutters. A place not played before can still stutter once.
+- **Known problem:** the crash after about 40 minutes of play (memory running out) is not confirmed fixed.
+
 ## What's new in 1.2.1
 
 - **Frozen picture fixed:** one of the game's threads could wait for another's reply while that one, serving the
